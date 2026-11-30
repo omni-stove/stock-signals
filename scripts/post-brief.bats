@@ -233,7 +233,7 @@ run_pb_ctx() {
   local f="$BATS_TEST_TMPDIR/brief.json" nf="$BATS_TEST_TMPDIR/numctx.json"
   local forced='{"rows":[]}'
   [[ -n "${FETCH_FORCED_JSON:-}" ]] && forced="$FETCH_FORCED_JSON"
-  write_brief "HEAD" "2026-08-05 t" "a" > "$f"
+  write_brief "HEAD" "2026-08-05 t" "a" | jq "${2:-.}" > "$f"
   printf '%s' "$ctx" > "$nf"
   run env WORKER_URL="http://test.invalid" POST_BRIEF_DRYRUN=1 \
     FETCH_FORCED_JSON="$forced" FETCH_REBALANCE_JSON='{"ok":true,"note":""}' \
@@ -255,16 +255,16 @@ numbers_text() {
   [ "$status" -eq 0 ]
   [ "$(payload_for "/slack/post" | jq -r '.blocks | map(.type) | join(",")')" = "section,context" ]
   [ "$(payload_for "/slack/post" | jq -r '[.details.blocks[] | select(.type == "context")] | length')" -eq 0 ]
-  [ "$(numbers_text)" = "$(printf '📐 *数値*\n現在: 現値 10000\n10/26 確定足: MA5 9800 / MA25 9700（乖離 +2.3%%） / 20日レンジ 9000〜10200（位置 85%%） / RSI14 72 / ATR 2.4%%（平常比 1.31倍） / 出来高 1.9倍 / OBV 上向き / CMF20 0.12')" ]
+  [ "$(numbers_text)" = "$(printf '📐 *数値*\n上値: 20日高値 10200（+2%%）\n現在: 現値 10000\n下値: MA25 9700（-3%%） / 20日安値 9000（-10%%）\n10/26 確定足: MA5 9800 / 20日レンジ位置 85%% / RSI14 72 / ATR 2.4%%（平常比 1.31倍） / 出来高 1.9倍 / OBV 上向き / CMF20 0.12')" ]
 }
 
-# ザラ場中の出来高ペースは現在の行に載せ、確定足の行には出来高を載せない。マイナス乖離はそのまま出す
+# ザラ場中の出来高ペースは現在の行に載せ、確定足の行には出来高を載せない
 @test "numbers: intraday volume pace goes on the current line" {
   run_pb_ctx '{"prices":{"latest":{"price":10000}},
-               "daily":{"status":"ok","latest_date":"2026-10-26","ma25_dev_pct":-3.4,
+               "daily":{"status":"ok","latest_date":"2026-10-26","rsi_14":40,
                         "vol_x_20d":1.9,"vol_x_20d_intraday":0.8}}'
   [ "$status" -eq 0 ]
-  [ "$(numbers_text)" = "$(printf '📐 *数値*\n現在: 現値 10000 / 出来高 当日ペース0.8倍\n10/26 確定足: MA25乖離 -3.4%%')" ]
+  [ "$(numbers_text)" = "$(printf '📐 *数値*\n現在: 現値 10000 / 出来高 当日ペース0.8倍\n10/26 確定足: RSI14 40')" ]
 }
 
 # prices が無ければ現値は daily.close にフォールバックし、null のフィールドは省かれる
@@ -272,10 +272,10 @@ numbers_text() {
   run_pb_ctx '{"daily":{"close":9900,"ma5":null,"ma25":9700,
                         "range_low_20d":null,"range_high_20d":10200,"atr_pct":null}}'
   [ "$status" -eq 0 ]
-  [ "$(numbers_text)" = "$(printf '📐 *数値*\n現在: 現値 9900\n最新 確定足: MA25 9700')" ]
+  [ "$(numbers_text)" = "$(printf '📐 *数値*\n上値: 20日高値 10200（+3%%）\n現在: 現値 9900\n下値: MA25 9700（-2%%）')" ]
 }
 
-# 中期の行 (MA75 / 52週高値・安値 / TOPIX比 20日 / 予想PER) は確定足の行の下に載る
+# MA75・52週高値・安値は上値・下値に、TOPIX比 20日・予想PER は中期の行に載る
 @test "numbers: medium-term line from trend, relative and valuation" {
   run_pb_ctx '{"prices":{"latest":{"price":31440}},
                "trend":{"status":"ok","ma75":33727.47,"ma75_dev_pct":-6.8,"high_52w":41990,"from_high_52w_pct":-25.1,
@@ -283,7 +283,7 @@ numbers_text() {
                "relative":{"status":"ok","returns":[{"days":5,"excess_pct":-10},{"days":20,"excess_pct":-17.8}]},
                "valuation":{"status":"ok","per":30.6}}'
   [ "$status" -eq 0 ]
-  [ "$(numbers_text)" = "$(printf '📐 *数値*\n現在: 現値 31440\n中期: MA75 33727.47（乖離 -6.8%%） / 52週高値 41990（-25.1%%） / 52週安値 18270（+72.1%%） / TOPIX比 20日 -17.8%% / 予想PER 30.6倍')" ]
+  [ "$(numbers_text)" = "$(printf '📐 *数値*\n上値: MA75 33727.47（+7.3%%） / 52週高値 41990（+33.6%%）\n現在: 現値 31440\n下値: 52週安値 18270（-41.9%%）\n中期: TOPIX比 20日 -17.8%% / 予想PER 30.6倍')" ]
 }
 
 # trend が insufficient なら中期の行には TOPIX比と PER だけ残る
@@ -312,14 +312,38 @@ numbers_text() {
   [ "$(numbers_text)" = "$(printf '📐 *数値*\n需給: 信用倍率 2.73倍（11/20 時点） / 証金 融資残 44.7万株（前日比 +2.3万株）・貸株残 100株（前日比 -5900株）（11/25 時点）')" ]
 }
 
-# 節目の行 (確定足の高安終と信用の推定建値・現値比) は現在の行の直後に載る
-@test "numbers: levels line shows the confirmed bar and margin cost basis" {
+# 節目は現値より上を上値、下を下値に分け、現値に近い順に並べて現在の行を挟む
+@test "numbers: levels split into upper and lower ladders around the current line" {
   run_pb_ctx '{"prices":{"latest":{"price":10000}},
                "daily":{"status":"ok","latest_date":"2026-11-26","high":10200,"low":9800,"close":9900},
                "margin":{"status":"ok","latest_date":"2026-11-20","ratio":null,
                          "long_cost":10500,"long_cost_dev_pct":-4.8,"short_cost":9000,"short_cost_dev_pct":11.1}}'
   [ "$status" -eq 0 ]
-  [ "$(numbers_text)" = "$(printf '📐 *数値*\n現在: 現値 10000\n節目: 11/26 高値 10200・安値 9800・終値 9900 / 信用買い推定建値 10500（現値比 -4.8%%） / 信用売り推定建値 9000（現値比 +11.1%%）')" ]
+  [ "$(numbers_text)" = "$(printf '📐 *数値*\n上値: 11/26 高値 10200（+2%%） / 信用買い推定建値 10500（+5%%）\n現在: 現値 10000\n下値: 11/26 安値 9800（-2%%） / 信用売り推定建値 9000（-10%%）')" ]
+}
+
+# 現値と同じ節目は出さず、片側に節目が無ければその行は付かない
+@test "numbers: a level equal to the price is dropped and an empty side adds no line" {
+  run_pb_ctx '{"daily":{"status":"ok","latest_date":"2026-11-26","high":10230,"low":9800,"close":9800}}'
+  [ "$status" -eq 0 ]
+  [ "$(numbers_text)" = "$(printf '📐 *数値*\n上値: 11/26 高値 10230（+4.4%%）\n現在: 現値 9800')" ]
+}
+
+# 現値の 1% 以内に隣り合う節目は「重なり」にまとめ、LLM が選んだ節目に ◎ を付ける
+@test "numbers: nearby levels merge as an overlap and the picked levels get a mark" {
+  local ctx='{"prices":{"latest":{"price":10000}},
+              "daily":{"status":"ok","latest_date":"2026-11-26","high":10200,"low":9700,"ma25":9900,"range_high_20d":10250}}'
+  run_pb_ctx "$ctx" '. + {support: "ma25", resistance: "range_high_20d"}'
+  [ "$status" -eq 0 ]
+  [ "$(numbers_text)" = "$(printf '📐 *数値*\n上値: ◎11/26 高値 10200・20日高値 10250（+2%%・重なり）\n現在: 現値 10000\n下値: ◎MA25 9900（-1%%） / 11/26 安値 9700（-3%%）')" ]
+}
+
+# 現値の反対側にある節目を選んでも ◎ は付かない
+@test "numbers: a pick on the wrong side of the price gets no mark" {
+  run_pb_ctx '{"prices":{"latest":{"price":10000}},"daily":{"status":"ok","latest_date":"2026-11-26","high":10200,"low":9700}}' \
+    '. + {support: "prior_high", resistance: null}'
+  [ "$status" -eq 0 ]
+  [ "$(numbers_text)" = "$(printf '📐 *数値*\n上値: 11/26 高値 10200（+2%%）\n現在: 現値 10000\n下値: 11/26 安値 9700（-3%%）')" ]
 }
 
 # 週次の倍率が無くても証金残だけで需給の行が付く

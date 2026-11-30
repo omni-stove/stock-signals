@@ -8,7 +8,7 @@
 # 起動後はブリーフのルールを prompt にベタ書きした Claude Code Action が対象銘柄の数値コンテキスト
 # (context-builder が育てたコンテキスト本文 + Worker /judge-context の価格/日足/市場ブリーフ/決算日/信用残)
 # を @ で読み、新着材料の見出し・方向感・テクニカルの読み・強気/弱気材料 (新着材料の背景・影響分析を含む)・
-# 当日の需給 (デイトレ向けの当日の傾きと、売り買いが出やすい所) を structured_output で返す。売買アクション・指値・損切りは出さない。投稿は後続ステップ (post-brief.sh)。
+# 当日の需給 (デイトレ向けの当日の傾きと、売り買いが出やすい所)・効きそうな節目のキーを structured_output で返す。売買アクション・指値・損切りは出さない。投稿は後続ステップ (post-brief.sh)。
 # **このワークフローはコンテキストを一切書き換えない** (出力は Slack のみ)。context-builder がコンテキストを書き、ticker-brief が Slack を書く、という
 # 役割の固定により、brief → context の編集ループは発生しない。
 #
@@ -200,6 +200,20 @@ jobs:
             - `margin.latest_date` older than two weeks → the cost basis is weak evidence. When only background is
               left (`closed` with no overnight `premarket` yet), say the session hinges on the overnight tape.
 
+            ### For `support` / `resistance`
+
+            The 節目 are the inputs' price levels, keyed: `prior_high` / `prior_low` = `daily.high` / `daily.low`;
+            `ma25`, `range_high_20d`, `range_low_20d` in `daily`; `ma75`, `high_52w`, `low_52w` in `trend`;
+            `margin_long_cost` / `margin_short_cost` = `margin.long_cost` / `margin.short_cost`. The price is
+            `prices.latest.price`, else `daily.close`.
+            - Lead on where supply sits: a 信用 cost near the price (買い建値 above → 戻り売り; 売り建値 below →
+              買い戻し), and levels that crowd together near the price.
+            - Confirm with `daily.obv_trend` / `daily.cmf_20d` / `daily.vol_x_20d` (money flow toward a level → it is
+              more likely to break) and how far the level sits within `daily.atr_pct`.
+            - Ignore materials, `valuation`, `revisions`, `relative`, and `sector`.
+            - A level whose block is absent or not `ok` is not a candidate. `margin.latest_date` older than two
+              weeks → its costs are weak evidence. `trend.full_year: false` → `high_52w` / `low_52w` are weak.
+
             ## Output
 
             Japanese, for a reader who sees only this post. Clipped note style, about 40 characters per line, one
@@ -207,8 +221,8 @@ jobs:
             an input or describe your research.
 
             - `status`: `brief` by default. `no_update` only when the freshest 直近の重大トピック entry is older than
-              14 days and nothing fresh moved (earnings, guidance, forced flow, tape); then `headline`, `lean`, and
-              `day` null and every array empty.
+              14 days and nothing fresh moved (earnings, guidance, forced flow, tape); then `headline`, `lean`,
+              `day`, `support`, and `resistance` null and every array empty.
             - `headline` (exact format, verbatim prefix): `📰 <ticker> <name>: <one-phrase summary of the fresh materials>`.
             - `materials` (exact format, verbatim): `YYYY-MM-DD <what happened>`, newest first, themes merged, no analysis.
             - `technical`: whether trend and money flow confirm or diverge from the materials. Empty when `daily` is absent.
@@ -218,6 +232,8 @@ jobs:
             - `day`: `direction` = the side the session's 需給 nets out to; `basis` = the deciding 需給 point;
               `points` = where selling or buying is likely to show up — 寄り, 上値, 下値, 引け — one each, only
               those the inputs support; `flip` = the in-session sign that would reverse it. No figures.
+            - `support` / `resistance`: the key of the 節目 below / above the price most likely to hold; null when
+              none stands out. Say why in `day.points` (下値 / 上値) or `lean.basis`, in words.
 
             ## 数値コンテキスト
 
@@ -230,7 +246,7 @@ jobs:
             --allowedTools Read --max-turns 50
             --json-schema '{
               "type":"object","additionalProperties":false,
-              "required":["status","headline","lean","materials","technical","bull","bear","watch","day"],
+              "required":["status","headline","lean","materials","technical","bull","bear","watch","day","support","resistance"],
               "properties":{
                 "status":{"enum":["brief","no_update"]},
                 "headline":{"type":["string","null"],"maxLength":70},
@@ -250,7 +266,9 @@ jobs:
                     "direction":{"enum":["bull","bear"]},
                     "basis":{"type":"string","maxLength":60},
                     "points":{"type":"array","items":{"type":"string","maxLength":50},"maxItems":4},
-                    "flip":{"type":"string","maxLength":50}}}
+                    "flip":{"type":"string","maxLength":50}}},
+                "support":{"enum":[null,"prior_high","prior_low","ma25","range_high_20d","range_low_20d","ma75","high_52w","low_52w","margin_long_cost","margin_short_cost"]},
+                "resistance":{"enum":[null,"prior_high","prior_low","ma25","range_high_20d","range_low_20d","ma75","high_52w","low_52w","margin_long_cost","margin_short_cost"]}
               }
             }'
         env:

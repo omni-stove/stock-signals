@@ -246,7 +246,10 @@ export async function notifyBollingerScenarios(
 	const rows = await readDailyRows(env, today);
 	const alerts = selectBollingerAlerts(rows, today);
 	if (alerts.length === 0) return { posted: [], noThread: [], failed: [] };
-	const threads = await readBriefThreads(env, alerts.map((a) => a.ticker));
+	const threads = await readBriefThreads(
+		env,
+		alerts.map((a) => a.ticker),
+	);
 	return postBollingerAlerts(env, today, alerts, threads);
 }
 

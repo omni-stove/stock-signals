@@ -123,6 +123,7 @@ jobs:
               `daily.bollinger` only confirms it: lead on `state`, and let `expand_below` and the downside
               `scenarios` only confirm how small a drop would widen the band. Name the state in words (スクイーズ,
               拡大, バンドウォーク) without any of its figures. `state: insufficient` → ignore.
+              `daily.volume_pace` → ignore.
             - **Medium-term fragility** — how much gain holders could give back and how much good news the price
               carries: `trend`, `relative`, `valuation` against its range and peers, a good-news disclosure in
               `event_reactions` that sold off (exhausted buyers), a `down` revision or a forecast left unchanged

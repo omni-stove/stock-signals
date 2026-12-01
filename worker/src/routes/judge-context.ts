@@ -11,7 +11,8 @@
 //     context_body, earnings, earnings_result, revisions, valuation, premarket, sector, daily, trend,
 //     relative, event_reactions, prices, margin, short_interest, supply, forced }
 // sector は同一セクタ内での対象銘柄の順位・相対強弱とセクタ平均。daily は ok のとき約1年分の日足から
-// 組んだボリンジャーバンドの状態と翌営業日のシナリオ (bollinger) を持つ。trend / relative /
+// 組んだボリンジャーバンドの状態と翌営業日のシナリオ (bollinger) と、需給イベントの日を除いた平常日の
+// 出来高から求めた時間帯ごとの秒間出来高・当日ペース (volume_pace、lib/volume-pace) を持つ。trend / relative /
 // event_reactions は約1年分の日足と TOPIX から、supply は適時開示・公式 IR の見出しと EDINET の
 // 大量保有報告書から組む。earnings_result は fresh のとき株探記事の市場予想への言及
 // (consensus_mentions) を持つ。event_context は日本SQ週なら当銘柄の SQ連動度 (lib/sq-week) を末尾に持つ。
@@ -48,9 +49,15 @@ import {
 	type ValuationSnapshot,
 	withBollinger,
 	withConsensusMentions,
+	withVolumePace,
 } from "../lib/judge-context";
 import { readLargeHoldings } from "../lib/large-holdings";
-import { resolveMarketPhase, sessionElapsedFrac } from "../lib/market-phase";
+import { latestTseBusinessDay } from "../lib/market-calendar";
+import {
+	jstClock,
+	resolveMarketPhase,
+	sessionElapsedFrac,
+} from "../lib/market-phase";
 import { macroRowsFor } from "../lib/peer-earnings";
 import { PREMARKET_COLUMNS } from "../lib/premarket";
 import {
@@ -86,6 +93,8 @@ import {
 import { withSqSensitivity } from "../lib/sq-week";
 import { buildSupply } from "../lib/supply-events";
 import { BENCHMARK_CODE } from "../lib/timeseries";
+import { addDays } from "../lib/utils";
+import { buildVolumePace, type PriceSnapshot } from "../lib/volume-pace";
 import { TICKERS, WATCHLIST_META } from "../lib/watchlist";
 
 // 52週高値・安値と MA75 に使う日足の本数 (約1年 + 余裕)。短期指標 (buildDaily) は直近 DAILY_SHORT 本で組む。
@@ -96,6 +105,15 @@ const MARGIN_COST_WEEKS = 26;
 const MARGIN_SHOW = 4;
 // 材料の超過リターンと供給イベントを拾う見出しの遡り日数。
 const ARTICLE_LOOKBACK_DAYS = 400;
+// 時間帯ごとの出来高の割合を求める 5 分足スナップショットの遡り営業日数 (volume-pace の除外窓と揃える)。
+const PACE_LOOKBACK_DAYS = 60;
+
+// today を含めて n 営業日遡った東証の営業日。
+function tseBusinessDaysBack(today: string, n: number): string {
+	let d = latestTseBusinessDay(today);
+	for (let i = 0; i < n; i++) d = latestTseBusinessDay(addDays(d, -1));
+	return d;
+}
 
 export const judgeContext = new Hono<{ Bindings: Env }>();
 
@@ -403,6 +421,35 @@ judgeContext.get("/judge-context", async (c: Context<{ Bindings: Env }>) => {
 				}
 			: null;
 
+	// 当日の累積出来高 (priceRows[0] と同じ prices 行) もこのスナップショットに入る。fetched_at は UTC だが、
+	// 立会中の取得は JST の同じ暦日の UTC 0 時以降なので、暦日の文字列比較で営業日の境界がそろう。
+	const paceSince = tseBusinessDaysBack(today, PACE_LOOKBACK_DAYS);
+	const paceSnapshots = (await db(env.DB)
+		.select({
+			slot: prices.slot,
+			quote_time: prices.quoteTime,
+			volume: prices.volume,
+		})
+		.from(prices)
+		.where(
+			and(
+				eq(prices.ticker, code),
+				gte(prices.fetchedAt, paceSince),
+			),
+		)
+		.all()) as PriceSnapshot[];
+	// buildVolumePace は読めない now で throw する。resolveMarketPhase と同じくサーバ時刻に倒す。
+	const volumePace = buildVolumePace({
+		now:
+			now != null && jstClock(now) ? now : new Date(epochNow).toISOString(),
+		code,
+		dailyDesc: dailyRows,
+		quarters: quarterRows,
+		forecastPeriod: earningsRow?.forecast_period ?? null,
+		macroRows,
+		snapshots: paceSnapshots,
+	});
+
 	return c.json(
 		compactJudgeContext({
 			ticker: code,
@@ -435,9 +482,9 @@ judgeContext.get("/judge-context", async (c: Context<{ Bindings: Env }>) => {
 			valuation: buildValuation(fundamentalsRows, peerPers),
 			premarket: premarketBlock,
 			sector: sectorForTicker(sectorReports[0], code),
-			daily: withBollinger(
-				buildDaily(dailyRows, intradayVol, today),
-				dailyLong,
+			daily: withVolumePace(
+				withBollinger(buildDaily(dailyRows, intradayVol, today), dailyLong),
+				volumePace,
 			),
 			trend: buildTrend(dailyLong),
 			relative: buildRelative(dailyLong, topixRows),

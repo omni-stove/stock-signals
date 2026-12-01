@@ -394,29 +394,6 @@ export async function notifyEventReminder(
 	}
 }
 
-/**
- * ボリバン通知 (bollinger-notify.ts) の本文を送る。送り先は SLACK_BOLLINGER_WEBHOOK_URL を優先し、
- * 無ければ SLACK_WEBHOOK_URL。どちらも未設定なら no-op。失敗はログだけ残して投げない。
- */
-export async function notifyBollinger(env: Env, text: string): Promise<void> {
-	const webhook = env.SLACK_BOLLINGER_WEBHOOK_URL || env.SLACK_WEBHOOK_URL;
-	if (!webhook) return;
-	try {
-		const res = await fetch(webhook, {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ text }),
-		});
-		if (!res.ok) {
-			console.error(
-				`slack bollinger notify failed: HTTP ${res.status} ${await res.text()}`,
-			);
-		}
-	} catch (e) {
-		console.error(`slack bollinger notify error: ${(e as Error).message}`);
-	}
-}
-
 // 運用者向けの警告を SLACK_WEBHOOK_URL (レポートと同じ運用チャンネル) に 1 行流す。
 // 未設定なら no-op。通知失敗は収集を止めない (best-effort)。
 export async function notifyOps(env: Env, text: string): Promise<void> {
@@ -791,58 +768,6 @@ if (import.meta.vitest) {
 				body.blocks.filter((b: { type: string }) => b.type === "section"),
 			).toHaveLength(2);
 			expect(body.text).toContain("[285A] 2026-06-26 業績上方修正");
-			vi.unstubAllGlobals();
-		});
-	});
-
-	describe("notifyBollinger", () => {
-		const sentTo = async (env: Env): Promise<string[]> => {
-			const fetchMock = vi.fn().mockResolvedValue({ ok: true });
-			vi.stubGlobal("fetch", fetchMock);
-			await notifyBollinger(env, "📏 ボリバン");
-			vi.unstubAllGlobals();
-			return fetchMock.mock.calls.map((c) => c[0] as string);
-		};
-
-		it("専用 webhook があればそちらだけに送る", async () => {
-			expect(
-				await sentTo({
-					SLACK_WEBHOOK_URL: "https://hooks.slack.com/ops",
-					SLACK_BOLLINGER_WEBHOOK_URL: "https://hooks.slack.com/bb",
-				} as Env),
-			).toEqual(["https://hooks.slack.com/bb"]);
-		});
-
-		it("専用 webhook が無ければ運用の webhook に送る", async () => {
-			const env = { SLACK_WEBHOOK_URL: "https://hooks.slack.com/ops" } as Env;
-			expect(await sentTo(env)).toEqual(["https://hooks.slack.com/ops"]);
-		});
-
-		it("どちらも無ければ送らない", async () => {
-			expect(await sentTo({} as Env)).toEqual([]);
-		});
-
-		it("本文をそのまま text で送る", async () => {
-			const fetchMock = vi.fn().mockResolvedValue({ ok: true });
-			vi.stubGlobal("fetch", fetchMock);
-			await notifyBollinger(
-				{ SLACK_WEBHOOK_URL: "https://hooks.slack.com/ops" } as Env,
-				"📏 ボリバン",
-			);
-			expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toEqual({
-				text: "📏 ボリバン",
-			});
-			vi.unstubAllGlobals();
-		});
-
-		it("送信の例外は投げない", async () => {
-			vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("down")));
-			await expect(
-				notifyBollinger(
-					{ SLACK_WEBHOOK_URL: "https://hooks.slack.com/ops" } as Env,
-					"x",
-				),
-			).resolves.toBeUndefined();
 			vi.unstubAllGlobals();
 		});
 	});

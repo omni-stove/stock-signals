@@ -1,8 +1,9 @@
 // 引け後 (eod cron) に監視銘柄のボリンジャーバンドの状態と翌営業日のシナリオを算出し、
-// squeeze の銘柄と、前日から expanding・walking に変わった銘柄だけを Slack に 1 通で知らせる。
+// squeeze の銘柄と、前日から expanding・walking に変わった銘柄だけを、各銘柄の最新ブリーフの
+// スレッドに 1 銘柄 1 通で返信する。ブリーフのスレッドが無い銘柄は投稿しない。
 // LLM を通さず、ticker-brief などのワークフローも起動しない (値動きだけでブリーフを起動しないため)。
 
-import { and, asc, gte, inArray, lte } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, lte } from "drizzle-orm";
 import {
 	type BollingerBands,
 	type BollingerScenarioCase,
@@ -12,8 +13,8 @@ import {
 import { db } from "./db";
 import type { Env } from "./env";
 import type { DailyRow } from "./indicators";
-import { daily } from "./schema";
-import { notifyBollinger } from "./slack";
+import { daily, slackThreads } from "./schema";
+import { postMessage } from "./slack";
 import { WATCHLIST, WATCHLIST_NAMES } from "./timeseries";
 import { addDays, jstDate } from "./utils";
 
@@ -105,17 +106,100 @@ function alertLines(a: BollingerAlert): string[] {
 	return lines;
 }
 
-/** 通知対象から Slack の本文を組む。対象が無ければ null (投稿しない)。 */
-function formatBollingerAlerts(
+/** 1 銘柄ぶんの通知本文を組む。 */
+function formatBollingerAlert(today: string, alert: BollingerAlert): string {
+	return [
+		`📏 ボリバン (${today}) ※20日・±2σ・終値基準、分位は直近120本のバンド幅のうち今より狭い本の割合`,
+		...alertLines(alert),
+	].join("\n");
+}
+
+interface ThreadRow {
+	ticker: string;
+	kind: string;
+	channel: string;
+	threadTs: string;
+	createdAt: string;
+}
+
+interface BriefThread {
+	channel: string;
+	threadTs: string;
+}
+
+/** slack_threads の行から、銘柄ごとに created_at が最新の ticker-brief スレッドを選ぶ。 */
+function latestBriefThreads(rows: ThreadRow[]): Map<string, BriefThread> {
+	const latest = new Map<string, ThreadRow>();
+	for (const r of rows) {
+		if (r.kind !== "ticker-brief") continue;
+		const cur = latest.get(r.ticker);
+		if (!cur || r.createdAt > cur.createdAt) latest.set(r.ticker, r);
+	}
+	const out = new Map<string, BriefThread>();
+	for (const [ticker, { channel, threadTs }] of latest)
+		out.set(ticker, { channel, threadTs });
+	return out;
+}
+
+async function readBriefThreads(
+	env: Pick<Env, "DB">,
+	tickers: string[],
+): Promise<Map<string, BriefThread>> {
+	const rows = await db(env.DB)
+		.select({
+			ticker: slackThreads.ticker,
+			kind: slackThreads.kind,
+			channel: slackThreads.channel,
+			threadTs: slackThreads.threadTs,
+			createdAt: slackThreads.createdAt,
+		})
+		.from(slackThreads)
+		.where(
+			and(
+				inArray(slackThreads.ticker, tickers),
+				eq(slackThreads.kind, "ticker-brief"),
+			),
+		)
+		.all();
+	return latestBriefThreads(rows);
+}
+
+/** ボリバン通知の結果。posted は投稿できた、noThread はスレッドが無く飛ばした、failed は投稿に失敗した銘柄。 */
+export interface BollingerNotifyResult {
+	posted: string[];
+	noThread: string[];
+	failed: string[];
+}
+
+/** 通知対象を 1 銘柄ずつ、その銘柄の最新ブリーフのスレッドに返信する。 */
+async function postBollingerAlerts(
+	env: Env,
 	today: string,
 	alerts: BollingerAlert[],
-): string | null {
-	if (alerts.length === 0) return null;
-	const blocks = alerts.map((a) => alertLines(a).join("\n"));
-	return [
-		`📏 ボリバン (${today}) ${alerts.length}銘柄 ※20日・±2σ・終値基準、分位は直近120本のバンド幅のうち今より狭い本の割合`,
-		...blocks,
-	].join("\n\n");
+	threads: Map<string, BriefThread>,
+): Promise<BollingerNotifyResult> {
+	const result: BollingerNotifyResult = {
+		posted: [],
+		noThread: [],
+		failed: [],
+	};
+	for (const a of alerts) {
+		const thread = threads.get(a.ticker);
+		if (!thread) {
+			console.log(
+				`bollinger notify skipped (no ticker-brief thread): ${a.ticker}`,
+			);
+			result.noThread.push(a.ticker);
+			continue;
+		}
+		const sent = await postMessage(env, {
+			channel: thread.channel,
+			thread_ts: thread.threadTs,
+			text: formatBollingerAlert(today, a),
+		});
+		(sent ? result.posted : result.failed).push(a.ticker);
+	}
+	return result;
 }
 
 // 監視銘柄の直近の日足を 1 クエリで読み、銘柄ごとに末尾 ROWS_PER_TICKER 本 (昇順) に絞る。
@@ -151,23 +235,26 @@ async function readDailyRows(
 }
 
 /**
- * eod cron の日足収集の後に呼ぶ。scheduledTime の JST 日付を当日とし、通知対象があれば 1 通だけ
- * Slack に送る。通知した銘柄コードを返す (ログ用)。
+ * eod cron の日足収集の後に呼ぶ。scheduledTime の JST 日付を当日とし、通知対象の銘柄ごとに
+ * 最新ブリーフのスレッドへ返信する。銘柄ごとの投稿結果を返す (ログ用)。
  */
 export async function notifyBollingerScenarios(
 	env: Env,
 	scheduledTime: number,
-): Promise<string[]> {
+): Promise<BollingerNotifyResult> {
 	const today = jstDate(scheduledTime);
 	const rows = await readDailyRows(env, today);
 	const alerts = selectBollingerAlerts(rows, today);
-	const text = formatBollingerAlerts(today, alerts);
-	if (text) await notifyBollinger(env, text);
-	return alerts.map((a) => a.ticker);
+	if (alerts.length === 0) return { posted: [], noThread: [], failed: [] };
+	const threads = await readBriefThreads(
+		env,
+		alerts.map((a) => a.ticker),
+	);
+	return postBollingerAlerts(env, today, alerts, threads);
 }
 
 if (import.meta.vitest) {
-	const { describe, it, expect } = import.meta.vitest;
+	const { describe, it, expect, vi } = import.meta.vitest;
 
 	const TODAY = "2026-12-01";
 	const series = (closes: number[], last = TODAY): DailyRow[] =>
@@ -229,50 +316,47 @@ if (import.meta.vitest) {
 		});
 	});
 
-	describe("formatBollingerAlerts", () => {
-		const bands: BollingerBands = {
-			state: "expanding",
-			middle: 1200,
-			upper: 1234.5,
-			lower: 1165.5,
-			width_pct: 5.75,
-			width_pctile: 8,
-			atr: 20,
-			scenarios: [
-				{
-					case: "upper",
-					close: 1234.5,
-					middle: 1203,
-					upper: 1240.25,
-					lower: 1165.75,
-					width_pct: 6.19,
-					width_chg_pct: 7.7,
-				},
-				{
-					case: "flat",
-					close: 1210,
-					middle: 1201,
-					upper: 1230,
-					lower: 1172,
-					width_pct: 4.83,
-					width_chg_pct: -16,
-				},
-			],
-			expand_above: 1221.12,
-			expand_below: 1180,
-		};
+	const bands: BollingerBands = {
+		state: "expanding",
+		middle: 1200,
+		upper: 1234.5,
+		lower: 1165.5,
+		width_pct: 5.75,
+		width_pctile: 8,
+		atr: 20,
+		scenarios: [
+			{
+				case: "upper",
+				close: 1234.5,
+				middle: 1203,
+				upper: 1240.25,
+				lower: 1165.75,
+				width_pct: 6.19,
+				width_chg_pct: 7.7,
+			},
+			{
+				case: "flat",
+				close: 1210,
+				middle: 1201,
+				upper: 1230,
+				lower: 1172,
+				width_pct: 4.83,
+				width_chg_pct: -16,
+			},
+		],
+		expand_above: 1221.12,
+		expand_below: 1180,
+	};
 
-		it("対象が無ければ null", () => {
-			expect(formatBollingerAlerts(TODAY, [])).toBeNull();
-		});
-
-		it("銘柄・状態・バンド幅と分位・シナリオの上限と下限・拡大の境目を並べる", () => {
-			const text = formatBollingerAlerts(TODAY, [
-				{ ticker: "285A", prevState: "squeeze", bands },
-			]);
-			expect(text?.split("\n")).toEqual([
-				`📏 ボリバン (${TODAY}) 1銘柄 ※20日・±2σ・終値基準、分位は直近120本のバンド幅のうち今より狭い本の割合`,
-				"",
+	describe("formatBollingerAlert", () => {
+		it("凡例の 1 行目に続けて、銘柄・状態・バンド幅と分位・シナリオの上限と下限・拡大の境目を並べる", () => {
+			const text = formatBollingerAlert(TODAY, {
+				ticker: "285A",
+				prevState: "squeeze",
+				bands,
+			});
+			expect(text.split("\n")).toEqual([
+				`📏 ボリバン (${TODAY}) ※20日・±2σ・終値基準、分位は直近120本のバンド幅のうち今より狭い本の割合`,
 				"*キオクシアホールディングス (285A)* 拡大 (前日: スクイーズ)",
 				"バンド幅 5.75% (分位 8) 上限 1,234.5 / 中心 1,200 / 下限 1,165.5",
 				"翌営業日の終値ごとのバンド:",
@@ -282,13 +366,115 @@ if (import.meta.vitest) {
 			]);
 		});
 
-		it("複数銘柄は空行で区切って 1 通にまとめ、名前の無いコードはコードで出す", () => {
-			const text = formatBollingerAlerts(TODAY, [
-				{ ticker: "285A", prevState: "squeeze", bands },
-				{ ticker: "9999", prevState: "normal", bands },
-			]) as string;
-			expect(text.split("\n\n")).toHaveLength(3);
+		it("名前の無いコードはコードで出す", () => {
+			const text = formatBollingerAlert(TODAY, {
+				ticker: "9999",
+				prevState: "normal",
+				bands,
+			});
 			expect(text).toContain("*9999 (9999)* 拡大 (前日: 通常)");
+		});
+	});
+
+	describe("latestBriefThreads", () => {
+		const row = (
+			ticker: string,
+			kind: string,
+			threadTs: string,
+			createdAt: string,
+		): ThreadRow => ({ ticker, kind, channel: "C1", threadTs, createdAt });
+
+		it("銘柄ごとに created_at が最新の ticker-brief を選ぶ", () => {
+			const out = latestBriefThreads([
+				row("285A", "ticker-brief", "200.1", "2026-12-01T00:00:00.000Z"),
+				row("285A", "ticker-brief", "100.1", "2026-11-30T00:00:00.000Z"),
+				row("6857", "ticker-brief", "150.1", "2026-11-29T00:00:00.000Z"),
+			]);
+			expect(out).toEqual(
+				new Map([
+					["285A", { channel: "C1", threadTs: "200.1" }],
+					["6857", { channel: "C1", threadTs: "150.1" }],
+				]),
+			);
+		});
+
+		it("crash-scenario など他の kind は新しくても無視する", () => {
+			const out = latestBriefThreads([
+				row("285A", "ticker-brief", "100.1", "2026-11-30T00:00:00.000Z"),
+				row("285A", "crash-scenario", "300.1", "2026-12-01T00:00:00.000Z"),
+				row("6857", "crash-scenario", "301.1", "2026-12-01T00:00:00.000Z"),
+			]);
+			expect(out).toEqual(
+				new Map([["285A", { channel: "C1", threadTs: "100.1" }]]),
+			);
+		});
+	});
+
+	describe("postBollingerAlerts", () => {
+		const env = { SLACK_BOT_TOKEN: "xoxb-test" } as Env;
+		const alerts: BollingerAlert[] = [
+			{ ticker: "285A", prevState: "squeeze", bands },
+			{ ticker: "6857", prevState: "normal", bands },
+			{ ticker: "6920", prevState: "normal", bands },
+		];
+		const threads = new Map<string, BriefThread>([
+			["285A", { channel: "C1", threadTs: "100.1" }],
+			["6920", { channel: "C2", threadTs: "200.1" }],
+		]);
+
+		it("スレッドのある銘柄ごとに thread_ts と channel を付けて返信し、無い銘柄は投稿しない", async () => {
+			const fetchMock = vi.fn().mockImplementation(async () => ({
+				json: async () => ({ ok: true, ts: "999.1", channel: "C1" }),
+			}));
+			vi.stubGlobal("fetch", fetchMock);
+			const out = await postBollingerAlerts(env, TODAY, alerts, threads);
+			vi.unstubAllGlobals();
+
+			expect(out).toEqual({
+				posted: ["285A", "6920"],
+				noThread: ["6857"],
+				failed: [],
+			});
+			expect(fetchMock).toHaveBeenCalledTimes(2);
+			const sent = fetchMock.mock.calls.map((c) => ({
+				url: c[0],
+				body: JSON.parse(c[1].body as string),
+			}));
+			expect(sent.map((s) => s.url)).toEqual([
+				"https://slack.com/api/chat.postMessage",
+				"https://slack.com/api/chat.postMessage",
+			]);
+			expect(sent.map(({ body }) => [body.channel, body.thread_ts])).toEqual([
+				["C1", "100.1"],
+				["C2", "200.1"],
+			]);
+			expect(sent[0].body.text).toBe(formatBollingerAlert(TODAY, alerts[0]));
+			expect(sent[1].body.text).toContain("(6920)");
+		});
+
+		it("投稿に失敗した銘柄は failed に入れる", async () => {
+			vi.stubGlobal(
+				"fetch",
+				vi.fn().mockResolvedValue({
+					json: async () => ({ ok: false, error: "not_in_channel" }),
+				}),
+			);
+			const out = await postBollingerAlerts(env, TODAY, alerts, threads);
+			vi.unstubAllGlobals();
+			expect(out).toEqual({
+				posted: [],
+				noThread: ["6857"],
+				failed: ["285A", "6920"],
+			});
+		});
+
+		it("SLACK_BOT_TOKEN が無ければ投稿せず failed に入れる", async () => {
+			const fetchMock = vi.fn();
+			vi.stubGlobal("fetch", fetchMock);
+			const out = await postBollingerAlerts({} as Env, TODAY, alerts, threads);
+			vi.unstubAllGlobals();
+			expect(fetchMock).not.toHaveBeenCalled();
+			expect(out.failed).toEqual(["285A", "6920"]);
 		});
 	});
 }

@@ -167,6 +167,7 @@ jobs:
               `scenarios` only confirm how far the next close must travel to widen the band. Name the state in
               words (スクイーズ, 拡大, バンドウォーク); the post shows the band's figures, so write none of them.
               `normal` → leave it out. `state: insufficient` → ignore.
+            - **`daily.volume_pace`** → ignore.
             - **`sector`** / **`relative`**: separate a name-specific move from the market's; `sector` leads over `premarket`.
               `sector` is the last confirmed daily bar (in-session, the prior day's). Lead on `change_pct`;
               `high_pct` / `low_pct` / `close_pos` and their `avg_` counterparts only qualify it — a rebound off a deep low or a fade from a high, in words. null → `change_pct` alone.

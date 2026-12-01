@@ -22,6 +22,7 @@ import {
 	parseUsIndexes,
 	resolveUsCloseJstDate,
 } from "./premarket";
+import type { VolumePace } from "./volume-pace";
 
 // (x*10|floor)/10。負値も下方向に floor。
 function floor1(x: number): number {
@@ -544,6 +545,18 @@ export function withBollinger(
 		...block,
 		bollinger: bb.state === "insufficient" ? { state: bb.state } : bb,
 	};
+}
+
+/**
+ * status が ok の daily ブロックに、buildVolumePace の結果を `volume_pace` として足す。
+ * ok 以外のブロックと、pace が null のときはそのまま返す。
+ */
+export function withVolumePace(
+	block: Record<string, unknown>,
+	pace: VolumePace | null,
+): Record<string, unknown> {
+	if (block.status !== "ok" || pace === null) return block;
+	return { ...block, volume_pace: pace };
 }
 
 // --- prices: トレンド素材 + 鮮度 (age>2h で closed) --------------------------
@@ -1498,6 +1511,51 @@ if (import.meta.vitest) {
 				latest_date: "2026-06-30",
 			};
 			expect(withBollinger(stale, rowsOf(calm))).toEqual(stale);
+		});
+	});
+
+	describe("withVolumePace", () => {
+		const pace: VolumePace = {
+			status: "ok",
+			avg_volume: 1_000_000,
+			basis_days: 20,
+			basis_from: "2026-10-30",
+			basis_to: "2026-11-30",
+			excluded: [{ date: "2026-11-13", reason: "sq" }],
+			profile: "flat",
+			profile_days: 0,
+			bands: [],
+			current_band: { from: "10:00", to: "11:00" },
+			per_sec_now: 30,
+			pace_x: 1.2,
+			per_sec_today: 36,
+		};
+
+		it("ok の daily に volume_pace をそのまま載せる", () => {
+			const out = withVolumePace({ status: "ok", rows_n: 70 }, pace);
+			expect(out).toEqual({ status: "ok", rows_n: 70, volume_pace: pace });
+		});
+
+		it("insufficient の pace もそのまま載せる", () => {
+			const insufficient: VolumePace = {
+				...pace,
+				status: "insufficient",
+				avg_volume: null,
+				profile: null,
+				per_sec_now: null,
+				pace_x: null,
+				per_sec_today: null,
+			};
+			expect(withVolumePace({ status: "ok" }, insufficient).volume_pace).toBe(
+				insufficient,
+			);
+		});
+
+		it("ok 以外の daily と pace が null のときは足さない", () => {
+			const stale = { status: "stale", rows_n: 30, latest_date: "2026-06-30" };
+			expect(withVolumePace(stale, pace)).toEqual(stale);
+			const ok = { status: "ok", rows_n: 70 };
+			expect(withVolumePace(ok, null)).toEqual(ok);
 		});
 	});
 

@@ -245,7 +245,8 @@ numbers_text() {
   payload_for "/slack/post" | jq -r '.blocks[] | select(.type == "context") | .elements[0].text'
 }
 
-# 現在の行と確定足の行が親の headline の直後の context block に分かれて載る。乖離は符号付き
+# 現在の行と確定足の行が親の headline の直後の context block に分かれて載る。
+# 確定足の行は RSI14・ATR%・出来高倍率だけで、MA5・レンジ位置・ATR 平常比・OBV・CMF は載らない
 @test "numbers: full numctx renders current and confirmed lines in one context block" {
   run_pb_ctx '{"prices":{"latest":{"price":10000}},
                "daily":{"status":"ok","latest_date":"2026-10-26","close":9900,"ma5":9800,"ma25":9700,
@@ -255,7 +256,7 @@ numbers_text() {
   [ "$status" -eq 0 ]
   [ "$(payload_for "/slack/post" | jq -r '.blocks | map(.type) | join(",")')" = "section,context" ]
   [ "$(payload_for "/slack/post" | jq -r '[.details.blocks[] | select(.type == "context")] | length')" -eq 0 ]
-  [ "$(numbers_text)" = "$(printf '📐 *数値*\n上値: 20日高値 10200（+2%%）\n現在: 現値 10000\n下値: MA25 9700（-3%%） / 20日安値 9000（-10%%）\n10/26 確定足: MA5 9800 / 20日レンジ位置 85%% / RSI14 72 / ATR 2.4%%（平常比 1.31倍） / 出来高 1.9倍 / OBV 上向き / CMF20 0.12')" ]
+  [ "$(numbers_text)" = "$(printf '📐 *数値*\n上値: 20日高値 10200（+2%%）\n現在: 現値 10000\n下値: MA25 9700（-3%%） / 20日安値 9000（-10%%）\n10/26 確定足: RSI14 72 / ATR 2.4%% / 出来高 1.9倍')" ]
 }
 
 # ザラ場中の出来高ペースは現在の行に載せ、確定足の行には出来高を載せない
@@ -304,12 +305,12 @@ numbers_text() {
   [ "$(numbers_text)" = "$(printf '📐 *数値*\n現在: 現値 10000\n中期: 予想PER 30.6倍\n需給: 信用倍率 3.42倍（11/20 時点）')" ]
 }
 
-# 証金残は信用倍率の後ろに、1 万株以上は万株で、前日比を符号つきで載る
+# 証金は信用倍率の後ろに融資残・貸株残の前日比だけを、1 万株以上は万株で符号つきで載せる
 @test "numbers: supply line appends daily JSF balance after the margin ratio" {
   run_pb_ctx '{"margin":{"status":"ok","latest_date":"2026-11-20","ratio":2.73,
                "jsf":{"date":"2026-11-25","loan_qty":446700,"loan_chg":23100,"lend_qty":100,"lend_chg":-5900}}}'
   [ "$status" -eq 0 ]
-  [ "$(numbers_text)" = "$(printf '📐 *数値*\n需給: 信用倍率 2.73倍（11/20 時点） / 証金 融資残 44.7万株（前日比 +2.3万株）・貸株残 100株（前日比 -5900株）（11/25 時点）')" ]
+  [ "$(numbers_text)" = "$(printf '📐 *数値*\n需給: 信用倍率 2.73倍（11/20 時点） / 証金 前日比 融資残 +2.3万株・貸株残 -5900株（11/25 時点）')" ]
 }
 
 # 節目は現値より上を上値、下を下値に分け、現値に近い順に並べて現在の行を挟む
@@ -346,11 +347,37 @@ numbers_text() {
   [ "$(numbers_text)" = "$(printf '📐 *数値*\n上値: 11/26 高値 10200（+2%%）\n現在: 現値 10000\n下値: 11/26 安値 9700（-3%%）')" ]
 }
 
-# 週次の倍率が無くても証金残だけで需給の行が付く
+LADDER_CTX='{"prices":{"latest":{"price":10000}},
+             "daily":{"status":"ok","latest_date":"2026-11-26","high":10200,"low":9800,"ma25":9500,
+                      "range_high_20d":10500,"range_low_20d":9000},
+             "trend":{"status":"ok","ma75":10800,"high_52w":12000,"low_52w":8000}}'
+
+# 節目は片側で現値に近い 2 つまでに切る
+@test "numbers: each ladder keeps only the two nearest levels" {
+  run_pb_ctx "$LADDER_CTX"
+  [ "$status" -eq 0 ]
+  [ "$(numbers_text)" = "$(printf '📐 *数値*\n上値: 11/26 高値 10200（+2%%） / 20日高値 10500（+5%%）\n現在: 現値 10000\n下値: 11/26 安値 9800（-2%%） / MA25 9500（-5%%）')" ]
+}
+
+# 重なりは 1 つと数え、まとめた後の近い 2 つを残す
+@test "numbers: an overlap counts as one level in the limit" {
+  run_pb_ctx "$(printf '%s' "$LADDER_CTX" | jq -c '.daily.range_high_20d = 10250')"
+  [ "$status" -eq 0 ]
+  numbers_text | grep -qxF "上値: 11/26 高値 10200・20日高値 10250（+2%・重なり） / MA75 10800（+8%）"
+}
+
+# LLM が選んだ節目は 3 つ目以降でも ◎ 付きで残す
+@test "numbers: a picked level beyond the two nearest is kept" {
+  run_pb_ctx "$LADDER_CTX" '. + {support: "low_52w", resistance: "ma75"}'
+  [ "$status" -eq 0 ]
+  [ "$(numbers_text)" = "$(printf '📐 *数値*\n上値: 11/26 高値 10200（+2%%） / 20日高値 10500（+5%%） / ◎MA75 10800（+8%%）\n現在: 現値 10000\n下値: 11/26 安値 9800（-2%%） / MA25 9500（-5%%） / ◎52週安値 8000（-20%%）')" ]
+}
+
+# 週次の倍率が無くても証金の前日比だけで需給の行が付く
 @test "numbers: supply line shows JSF balance alone without a margin ratio" {
   run_pb_ctx '{"margin":{"status":"ok","rows_n":0,"jsf":{"date":"2026-11-25","loan_qty":124600,"loan_chg":0}}}'
   [ "$status" -eq 0 ]
-  [ "$(numbers_text)" = "$(printf '📐 *数値*\n需給: 証金 融資残 12.5万株（前日比 ±0株）（11/25 時点）')" ]
+  [ "$(numbers_text)" = "$(printf '📐 *数値*\n需給: 証金 前日比 融資残 ±0株（11/25 時点）')" ]
 }
 
 # 倍率が null (売り残ゼロなど) や margin が unavailable なら需給の行は付かない
@@ -424,11 +451,11 @@ bollinger_text() {
   payload_for "/slack/post" | jq -r '.details.blocks[] | .text.text | select(startswith("📊 *ボリバン*"))'
 }
 
-# 状態・現在のバンド・拡大の境目・終値ごとの幅の変化が numctx の値のまま 1 section に載る
-@test "bollinger: state, bands, thresholds and scenarios render as one details section" {
+# 状態・現在のバンド・拡大の境目が numctx の値のまま 1 section に載り、終値ごとの幅の変化は載らない
+@test "bollinger: state, bands and thresholds render as one details section without scenarios" {
   run_pb_ctx "$BB_CTX"
   [ "$status" -eq 0 ]
-  [ "$(bollinger_text)" = "$(printf '📊 *ボリバン*: スクイーズ（11/27 確定足）\n幅 6.42%%（120日分位 5） / 中心 10000 / 上限 10320.5 / 下限 9679.5\n翌営業日の終値が 10210 超か 9790 未満で幅が広がる\n翌営業日の終値ごとの幅: 上限 10320.5 → 幅 +19.5%% / +1ATR 10150 → 幅 +6.4%% / 据え置き 10000 → 幅 -6.5%% / -1ATR 9850 → 幅 +5.5%% / 下限 9679.5 → 幅 +19.8%%')" ]
+  [ "$(bollinger_text)" = "$(printf '📊 *ボリバン*: スクイーズ（11/27 確定足）\n幅 6.42%%（120日分位 5） / 中心 10000 / 上限 10320.5 / 下限 9679.5\n翌営業日の終値が 10210 超か 9790 未満で幅が広がる')" ]
   local p; p="$(payload_for "/slack/post")"
   # 本文グループ (新着・強気) の後ろに付く
   [ "$(printf '%s' "$p" | jq -r '.details.blocks | length')" -eq 3 ]
@@ -437,13 +464,6 @@ bollinger_text() {
   # 親の数値行にも brief_body にも載らない
   [ "$(printf '%s' "$p" | jq -r '[.blocks[] | tostring | select(test("ボリバン"))] | length')" -eq 0 ]
   [ "$(printf '%s' "$p" | jq -r '.brief_body | test("ボリバン")')" = "false" ]
-}
-
-# ATR が無く ±1ATR のシナリオを欠くときは、ある分だけを並べる
-@test "bollinger: scenarios without ATR list only the cases present" {
-  run_pb_ctx "$(printf '%s' "$BB_CTX" | jq -c '.daily.bollinger |= (.atr = null | .scenarios |= map(select(.case | test("atr") | not)))')"
-  [ "$status" -eq 0 ]
-  bollinger_text | grep -qxF "翌営業日の終値ごとの幅: 上限 10320.5 → 幅 +19.5% / 据え置き 10000 → 幅 -6.5% / 下限 9679.5 → 幅 +19.8%"
 }
 
 # 上限沿いのウォークは状態名を日本語で出す

@@ -8,9 +8,9 @@
 #     skill は「材料・分析・強気/弱気・方向感」を構造化出力で渡すだけ。
 #   - 太字の headline・方向感・当日の傾き・数値行をサマリーとして親に投稿し、本文・ボリバン・観測行は details として親のスレッドに
 #     1 通でぶら下げる (チャンネルにはサマリーだけが流れる)。
-#   - 数値行 (現在の現値・出来高ペース / 確定足の MA5・レンジ位置・RSI・ATR・出来高倍率・OBV・CMF /
-#     上値・下値の節目 (確定足の高安・MA・20日/52週の高安・信用の推定建値) / 中期の TOPIX比・予想PER /
-#     需給の信用倍率) は LLM に
+#   - 数値行 (現在の現値・出来高ペース / 確定足の RSI・ATR・出来高倍率 /
+#     上値・下値の現値に近い節目 (確定足の高安・MA・20日/52週の高安・信用の推定建値) / 中期の TOPIX比・予想PER /
+#     需給の信用倍率・証金残の前日比) は LLM に
 #     出させず、numctx の実在値からここで決定論で組んで親の context block に貼る。LLM が水準・指標の
 #     数値を創作する余地を残さない (LLM はテクニカルの読みだけを返す)。
 #   - 強制決済スコア (追証売り/踏み上げ) は eod cron が D1 に算出済み。ここで D1 から最新行を引き、
@@ -105,16 +105,20 @@ BRIEF_BODY="$(printf '%s\n' "$LEAN_LINE" "$DAY_LINE" "$BODY" | sed '/^$/d')"
 # 上値 / 下値 = 節目 (daily の確定足の高値・安値・MA25・20日高値・安値、trend の MA75・52週高値・安値、
 # 信用買い残・売り残の推定建値) を現値より上と下に分け、現値に近い順に現値からの距離 (%) を添える。
 # 隣り合う節目の差が現値の LEVEL_OVERLAP_PCT% 以内なら 1 つにまとめて「重なり」と付ける。現値と同じ節目は出さない。
-# LLM が support / resistance で選んだ節目には ◎ を付ける (LLM は節目のキーを選ぶだけで、値はここで引く)。
+# まとめた後の節目を片側 LEVEL_MAX 個まで出す。LLM が support / resistance で選んだ節目には ◎ を付け、
+# それより遠くても残す (LLM は節目のキーを選ぶだけで、値はここで引く)。
 # 上値・現在・下値の順に並べ、値の梯子として読ませる。
-# 確定足 = daily の最新確定足の指標。ザラ場中は前営業日の足なので、当日の値とは行を分ける。
+# 確定足 = daily の最新確定足の RSI14・ATR%・出来高倍率。ザラ場中は前営業日の足なので、当日の値とは行を分ける。
+# MA・20日高安は節目に出し、お金の流れ (OBV・CMF) は LLM の 📈 テクニカルが言葉で書くので、この行には載せない。
 # 中期 = TOPIX 比 20 日超過リターン / 予想 PER。
-# 需給 = 信用倍率と週次の集計基準日 (margin.latest_date)、日次の証金残 (margin.jsf) の融資残・貸株残と前日比。
+# 需給 = 信用倍率と週次の集計基準日 (margin.latest_date)、日次の証金残 (margin.jsf) の融資残・貸株残の前日比。
 # どれも値があるものだけを " / " 連結し、値が 1 つも無ければ行ごとスキップする。
 # daily が insufficient/stale なら確定足の行は出さない。
-# ボリバン = daily.bollinger の状態・現在のバンド・幅が広がる翌営業日の終値の境目・終値の仮定ごとの幅の変化率。
+# ボリバン = daily.bollinger の状態・現在のバンド・幅が広がる翌営業日の終値の境目。
+# 終値の仮定ごとの幅は引け後の bollinger-notify が出すので、ここでは出さない。
 # 親ではなく details に 1 section で付ける。daily が ok でないか、state が insufficient なら出さない。
 LEVEL_OVERLAP_PCT=1
+LEVEL_MAX=2
 NUMBERS=""
 BOLLINGER=""
 if [[ -n "$NUMCTX_FILE" && -s "$NUMCTX_FILE" ]] && jq -e . "$NUMCTX_FILE" >/dev/null 2>&1; then
@@ -124,7 +128,7 @@ if [[ -n "$NUMCTX_FILE" && -s "$NUMCTX_FILE" ]] && jq -e . "$NUMCTX_FILE" >/dev/
     | if length == 0 then "" else "現在: " + join(" / ") end' "$NUMCTX_FILE")"
 
   PICKS="$(printf '%s' "$BRIEF_JSON" | jq -c '{support: (.support // null), resistance: (.resistance // null)}')"
-  LEVELS="$(jq -r --argjson pick "$PICKS" --argjson near "$LEVEL_OVERLAP_PCT" '
+  LEVELS="$(jq -r --argjson pick "$PICKS" --argjson near "$LEVEL_OVERLAP_PCT" --argjson max "$LEVEL_MAX" '
     def signed: "\(if . > 0 then "+" else "" end)\(.)";
     (.prices.latest.price // .daily.close) as $p
     | (if (.daily.status // "ok") == "ok" then (.daily // {}) else {} end) as $d
@@ -147,7 +151,8 @@ if [[ -n "$NUMCTX_FILE" && -s "$NUMCTX_FILE" ]] && jq -e . "$NUMCTX_FILE" >/dev/
         if length > 0 and (((.[-1][-1].v - $x.v) / $p * 100) | fabs) <= $near
         then .[-1] += [$x] else . + [[$x]] end);
       def ladder($name; $pk): if length == 0 then "" else
-        "\($name): " + (clusters | map(
+        "\($name): " + (clusters | to_entries
+          | map(select(.key < $max or (.value | any(.k == $pk))) | .value) | map(
           (if any(.k == $pk) then "◎" else "" end)
           + (map("\(.l) \(.v)") | join("・"))
           + "（\(.[0].v | dist | signed)%" + (if length > 1 then "・重なり" else "" end) + "）") | join(" / ")) end;
@@ -158,18 +163,11 @@ if [[ -n "$NUMCTX_FILE" && -s "$NUMCTX_FILE" ]] && jq -e . "$NUMCTX_FILE" >/dev/
   LOWER_LINE="${LEVELS#*$'\t'}"
 
   CONFIRMED_LINE="$(jq -r '
-    def signed: "\(if . > 0 then "+" else "" end)\(.)";
     (.daily // {}) as $d
     | if ($d.status // "ok") != "ok" then "" else
-      [ ($d.ma5 as $v | if $v != null then "MA5 \($v)" else empty end),
-        ($d.range_pct as $v | if $v != null then "20日レンジ位置 \($v)%" else empty end),
-        ($d.rsi_14 as $v | if $v != null then "RSI14 \($v)" else empty end),
-        (if $d.atr_pct != null
-         then "ATR \($d.atr_pct)%" + (if $d.atr_vs_baseline != null then "（平常比 \($d.atr_vs_baseline)倍）" else "" end)
-         elif $d.atr_vs_baseline != null then "ATR 平常比\($d.atr_vs_baseline)倍" else empty end),
-        (if $d.vol_x_20d_intraday == null and $d.vol_x_20d != null then "出来高 \($d.vol_x_20d)倍" else empty end),
-        ($d.obv_trend as $v | if $v != null then "OBV \({rising:"上向き",flat:"横ばい",falling:"下向き"}[$v])" else empty end),
-        ($d.cmf_20d as $v | if $v != null then "CMF20 \($v)" else empty end) ]
+      [ ($d.rsi_14 as $v | if $v != null then "RSI14 \($v)" else empty end),
+        ($d.atr_pct as $v | if $v != null then "ATR \($v)%" else empty end),
+        (if $d.vol_x_20d_intraday == null and $d.vol_x_20d != null then "出来高 \($d.vol_x_20d)倍" else empty end) ]
       | if length == 0 then ""
         else "\($d.latest_date // "最新") 確定足: " + join(" / ") end
       end' "$NUMCTX_FILE")"
@@ -189,14 +187,10 @@ if [[ -n "$NUMCTX_FILE" && -s "$NUMCTX_FILE" ]] && jq -e . "$NUMCTX_FILE" >/dev/
     | [ (if $m.ratio != null
          then "信用倍率 \($m.ratio)倍" + (if $m.latest_date != null then "（\($m.latest_date) 時点）" else "" end)
          else empty end),
-        ([ (if $j.loan_qty != null
-            then "融資残 \($j.loan_qty | qty)" + (if $j.loan_chg != null then "（前日比 \($j.loan_chg | signed_qty)）" else "" end)
-            else empty end),
-           (if $j.lend_qty != null
-            then "貸株残 \($j.lend_qty | qty)" + (if $j.lend_chg != null then "（前日比 \($j.lend_chg | signed_qty)）" else "" end)
-            else empty end) ]
+        ([ ($j.loan_chg as $v | if $v != null then "融資残 \($v | signed_qty)" else empty end),
+           ($j.lend_chg as $v | if $v != null then "貸株残 \($v | signed_qty)" else empty end) ]
          | if length == 0 then empty
-           else "証金 " + join("・") + (if $j.date != null then "（\($j.date) 時点）" else "" end) end) ]
+           else "証金 前日比 " + join("・") + (if $j.date != null then "（\($j.date) 時点）" else "" end) end) ]
     | if length == 0 then "" else "需給: " + join(" / ") end' "$NUMCTX_FILE")"
 
   NUMBERS="$(printf '%s\n' "$UPPER_LINE" "$CURRENT_LINE" "$LOWER_LINE" "$CONFIRMED_LINE" "$MEDIUM_LINE" "$SUPPLY_LINE" | sed '/^$/d')"
@@ -204,14 +198,12 @@ if [[ -n "$NUMCTX_FILE" && -s "$NUMCTX_FILE" ]] && jq -e . "$NUMCTX_FILE" >/dev/
 ${NUMBERS}}"
 
   BOLLINGER="$(jq -r '
-    def signed: "\(if . > 0 then "+" else "" end)\(.)";
     (.daily // {}) as $d
     | ($d.bollinger // {}) as $b
     | if ($d.status // "ok") != "ok" or ($b.state // "insufficient") == "insufficient" then "" else
       ({squeeze:"スクイーズ",expanding:"拡大",contracting:"収縮",
         walking_upper:"上限沿いのバンドウォーク",walking_lower:"下限沿いのバンドウォーク",
         normal:"平常"}[$b.state] // $b.state) as $state
-      | ({upper:"上限",plus_atr:"+1ATR",flat:"据え置き",minus_atr:"-1ATR",lower:"下限"}) as $case
       | [ "📊 *ボリバン*: \($state)（\($d.latest_date // "最新") 確定足）",
           ([ (if $b.width_pct != null
               then "幅 \($b.width_pct)%" + (if $b.width_pctile != null then "（120日分位 \($b.width_pctile)）" else "" end)
@@ -221,10 +213,7 @@ ${NUMBERS}}"
              ($b.lower as $v | if $v != null then "下限 \($v)" else empty end) ]
            | if length == 0 then empty else join(" / ") end),
           (if $b.expand_above != null and $b.expand_below != null
-           then "翌営業日の終値が \($b.expand_above) 超か \($b.expand_below) 未満で幅が広がる" else empty end),
-          ((($b.scenarios // [])
-            | map("\($case[.case] // .case) \(.close) → 幅 \(.width_chg_pct | signed)%"))
-           | if length == 0 then empty else "翌営業日の終値ごとの幅: " + join(" / ") end) ]
+           then "翌営業日の終値が \($b.expand_above) 超か \($b.expand_below) 未満で幅が広がる" else empty end) ]
       | join("\n")
       end' "$NUMCTX_FILE")"
 fi

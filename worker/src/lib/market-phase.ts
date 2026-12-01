@@ -20,7 +20,7 @@ export type MarketPhase =
 	| "closed";
 
 // JST に正規化した「暦日 (YYYY-MM-DD)」「時:分を 4 桁数値にした hm (例 0900)」「曜日 (1=月..7=日)」。
-interface JstNow {
+export interface JstNow {
 	date: string; // YYYY-MM-DD (JST)
 	hm: number; // HHMM を 10進数にした値 (例 0930 → 930)
 	dow: number; // 1=月 .. 7=日 (ISO)
@@ -69,6 +69,24 @@ function toJstNow(now?: string | null, epochNow?: number): JstNow {
 function isoDow(ymd: string): number {
 	const day = new Date(`${ymd}T12:00:00Z`).getUTCDay();
 	return day === 0 ? 7 : day;
+}
+
+/**
+ * 日時の文字列を JST の暦日・時分 (HHMM の 10 進数)・ISO 曜日に直す。
+ * TZ 付き ISO8601 は絶対時刻として JST へ換算し、オフセットなしの "YYYY-MM-DD[T ]HH:MM" と
+ * "YYYY-MM-DD" は JST のローカル時刻として読む。日時として読めなければ null を返し、サーバ時計は読まない。
+ */
+export function jstClock(s: string): JstNow | null {
+	const t = s.trim();
+	if (/([zZ]|[+-]\d{2}:?\d{2})$/.test(t)) {
+		if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(t)) return null;
+		return Number.isFinite(Date.parse(t)) ? toJstNow(t) : null;
+	}
+	const m = t.match(/^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}):(\d{2})|$)/);
+	if (!m) return null;
+	if (Number.isNaN(Date.parse(`${m[1]}T12:00:00Z`))) return null;
+	if (m[2] != null && (Number(m[2]) > 23 || Number(m[3]) > 59)) return null;
+	return toJstNow(t);
 }
 
 // JST の {hm, dow} から東証フェーズを返す。境界は 09:00 は morning、
@@ -179,6 +197,37 @@ if (import.meta.vitest) {
 				hm: 0,
 				dow: 6, // 土曜
 			});
+		});
+	});
+
+	describe("jstClock", () => {
+		it("ローカル文字列と TZ 付き ISO8601 を toJstNow と同じく JST に直す", () => {
+			expect(jstClock("2026-06-22T09:05")).toEqual({
+				date: "2026-06-22",
+				hm: 905,
+				dow: 1,
+			});
+			expect(jstClock("2026-06-22T00:05Z")).toEqual({
+				date: "2026-06-22",
+				hm: 905,
+				dow: 1,
+			});
+			expect(jstClock("2026-06-22T15:30+09:00")?.hm).toBe(1530);
+			expect(jstClock("2026-06-20")).toEqual({
+				date: "2026-06-20",
+				hm: 0,
+				dow: 6,
+			});
+		});
+		it("日時として読めない文字列はサーバ時計に落とさず null", () => {
+			for (const s of [
+				"",
+				"15:30",
+				"not-a-date",
+				"2026-13-40T10:00",
+				"2026-06-22T25:00",
+			])
+				expect(jstClock(s), s).toBeNull();
 		});
 	});
 

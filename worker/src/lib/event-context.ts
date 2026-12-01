@@ -311,41 +311,75 @@ function checkIndexAnnouncement(today: string): string[] {
 	return notes;
 }
 
-// --- カレンダーイベントの日付列挙 (event-reminder 用) -------------------------
-// buildEventContext が judge 向けに「窓」(SQ週/明け等) で語るのに対し、こちらは
-// today〜today+horizonDays に入る実施日そのものを {date, label} で返す。
-// 対象は日付計算で出せるもの (日本SQ/米メジャーSQ/指数リバランス) のみ。
+// --- カレンダーイベントの日付列挙 (event-reminder / volume-pace 用) -------------
+// buildEventContext が judge 向けに「窓」(SQ週/明け等) で語るのに対し、こちらは実施日そのものを返す。
+// 対象は日付計算で出せるもの (日本SQ/米メジャーSQ/指数リバランス・定期入替) のみ。
 // FOMC/日銀/ピア決算は macro_events を持つ呼び出し側が合流させる。
+
+type CalendarEventKind = "jp_sq" | "us_sq" | "index_rebalance";
+
+export interface CalendarEvent {
+	date: string;
+	label: string;
+	kind: CalendarEventKind;
+}
+
+// ym (YYYY-MM) に実施されるカレンダーイベント。どの日付もその月の中に収まる。
+function monthCalendarEvents(ym: string): CalendarEvent[] {
+	const out: CalendarEvent[] = [];
+	const m = Number(ym.slice(5, 7));
+	const isMajor = [3, 6, 9, 12].includes(m);
+	const idx = (date: string, label: string) =>
+		out.push({ date, label, kind: "index_rebalance" });
+	out.push({
+		date: jpSqDate(ym),
+		label: isMajor
+			? `日本メジャーSQ (${m}月限)`
+			: `日本SQ (${m}月限オプションのみ)`,
+		kind: "jp_sq",
+	});
+	if (isMajor) {
+		out.push({
+			date: nthFriday(ym, 3),
+			label: `米メジャーSQ (${m}月)`,
+			kind: "us_sq",
+		});
+		idx(nthFriday(ym, 3), "FTSE/Russellリバランス");
+	}
+	if (m === 2 || m === 8) idx(lastBusinessDay(ym), "MSCI四半期リバランス");
+	if (m === 5 || m === 11) idx(lastBusinessDay(ym), "MSCI半期リバランス");
+	if (m === 4) idx(nthBusinessDay(ym, 1), "日経225定期入替");
+	if (m === 10) {
+		idx(lastBusinessDay(ym), "TOPIX定期見直し");
+		idx(nthBusinessDay(ym, 1), "日経225定期入替");
+	}
+	return out;
+}
+
+/** today〜today+horizonDays に入るカレンダーイベントの実施日を {date, label} で返す。 */
 export function upcomingCalendarEvents(
 	today: string,
 	horizonDays: number,
 ): { date: string; label: string }[] {
-	const out: { date: string; label: string }[] = [];
 	const horizon = addDays(today, horizonDays);
-	const add = (date: string, label: string) => {
-		if (date >= today && date <= horizon) out.push({ date, label });
-	};
 	const thisYm = ymOf(today);
-	for (const ym of [thisYm, nextYm(thisYm)]) {
-		const m = Number(ym.slice(5, 7));
-		const isMajor = [3, 6, 9, 12].includes(m);
-		add(
-			jpSqDate(ym),
-			isMajor ? `日本メジャーSQ (${m}月限)` : `日本SQ (${m}月限オプションのみ)`,
-		);
-		if (isMajor) {
-			add(nthFriday(ym, 3), `米メジャーSQ (${m}月)`);
-			add(nthFriday(ym, 3), "FTSE/Russellリバランス");
-		}
-		if (m === 2 || m === 8) add(lastBusinessDay(ym), "MSCI四半期リバランス");
-		if (m === 5 || m === 11) add(lastBusinessDay(ym), "MSCI半期リバランス");
-		if (m === 4) add(nthBusinessDay(ym, 1), "日経225定期入替");
-		if (m === 10) {
-			add(lastBusinessDay(ym), "TOPIX定期見直し");
-			add(nthBusinessDay(ym, 1), "日経225定期入替");
-		}
-	}
-	return out;
+	return [thisYm, nextYm(thisYm)]
+		.flatMap(monthCalendarEvents)
+		.filter((e) => e.date >= today && e.date <= horizon)
+		.map(({ date, label }) => ({ date, label }));
+}
+
+/**
+ * [from, to] (両端含む) に入るカレンダーイベントを、upcomingCalendarEvents と同じ規則で過去分も含めて
+ * 日付の昇順に返す。同じ日のイベントは月内の列挙順のまま並ぶ。
+ */
+export function calendarEventDates(from: string, to: string): CalendarEvent[] {
+	if (from > to) return [];
+	const out: CalendarEvent[] = [];
+	for (let ym = ymOf(from); ym <= ymOf(to); ym = nextYm(ym))
+		for (const e of monthCalendarEvents(ym))
+			if (e.date >= from && e.date <= to) out.push(e);
+	return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 }
 
 // --- マクロイベント (FOMC/日銀) + ピア決算 (海外/国内) + 指数採用 を近接で拾う --
@@ -686,6 +720,37 @@ if (import.meta.vitest) {
 				date: "2026-05-29",
 				label: "MSCI半期リバランス",
 			});
+		});
+	});
+
+	describe("calendarEventDates", () => {
+		it("過去分も含めて期間内の実施日を昇順に列挙する (2026-08-31〜2026-11-30)", () => {
+			expect(
+				calendarEventDates("2026-08-31", "2026-11-30").map(
+					({ date, kind }) => `${date} ${kind}`,
+				),
+			).toEqual([
+				"2026-08-31 index_rebalance", // MSCI四半期
+				"2026-09-11 jp_sq",
+				"2026-09-18 us_sq",
+				"2026-09-18 index_rebalance", // FTSE/Russell
+				"2026-10-01 index_rebalance", // 日経225定期入替
+				"2026-10-09 jp_sq",
+				"2026-10-30 index_rebalance", // TOPIX定期見直し
+				"2026-11-13 jp_sq",
+				"2026-11-30 index_rebalance", // MSCI半期
+			]);
+		});
+		it("upcomingCalendarEvents と同じ日付・ラベルを出す", () => {
+			const upcoming = upcomingCalendarEvents("2026-09-29", 40);
+			expect(
+				calendarEventDates("2026-09-29", "2026-11-08").map(
+					({ date, label }) => ({ date, label }),
+				),
+			).toEqual(upcoming.slice().sort((a, b) => a.date.localeCompare(b.date)));
+		});
+		it("from > to は空", () => {
+			expect(calendarEventDates("2026-10-02", "2026-10-01")).toEqual([]);
 		});
 	});
 

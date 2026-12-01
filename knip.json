@@ -7,6 +7,7 @@
       "project": ["scripts/**/*.ts"]
     },
     "worker": {
+      "entry": ["src/index.ts", "src/lib/volume-pace.ts"],
       "project": ["src/**/*.ts"]
     }
   }

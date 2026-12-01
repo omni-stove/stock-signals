@@ -560,10 +560,7 @@ if (import.meta.vitest) {
 
 	const base = {
 		code: "6920",
-		quarters: [
-			{ announced_at: "2026-08-06" },
-			{ announced_at: "2026-11-10" },
-		],
+		quarters: [{ announced_at: "2026-08-06" }, { announced_at: "2026-11-10" }],
 		forecastPeriod: "2027.03",
 		macroRows: [
 			{

@@ -10,7 +10,8 @@
 //   { ticker, today, market_phase, market_brief, event_context, ticker_note,
 //     context_body, earnings, earnings_result, revisions, valuation, premarket, sector, daily, trend,
 //     relative, event_reactions, prices, margin, short_interest, supply, forced }
-// sector は同一セクタ内での対象銘柄の順位・相対強弱とセクタ平均。trend / relative /
+// sector は同一セクタ内での対象銘柄の順位・相対強弱とセクタ平均。daily は ok のとき約1年分の日足から
+// 組んだボリンジャーバンドの状態と翌営業日のシナリオ (bollinger) を持つ。trend / relative /
 // event_reactions は約1年分の日足と TOPIX から、supply は適時開示・公式 IR の見出しと EDINET の
 // 大量保有報告書から組む。earnings_result は fresh のとき株探記事の市場予想への言及
 // (consensus_mentions) を持つ。event_context は日本SQ週なら当銘柄の SQ連動度 (lib/sq-week) を末尾に持つ。
@@ -45,6 +46,7 @@ import {
 	type PriceRow,
 	type QuarterFigures,
 	type ValuationSnapshot,
+	withBollinger,
 	withConsensusMentions,
 } from "../lib/judge-context";
 import { readLargeHoldings } from "../lib/large-holdings";
@@ -433,7 +435,10 @@ judgeContext.get("/judge-context", async (c: Context<{ Bindings: Env }>) => {
 			valuation: buildValuation(fundamentalsRows, peerPers),
 			premarket: premarketBlock,
 			sector: sectorForTicker(sectorReports[0], code),
-			daily: buildDaily(dailyRows, intradayVol, today),
+			daily: withBollinger(
+				buildDaily(dailyRows, intradayVol, today),
+				dailyLong,
+			),
 			trend: buildTrend(dailyLong),
 			relative: buildRelative(dailyLong, topixRows),
 			event_reactions: buildEventReactions(

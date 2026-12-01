@@ -413,6 +413,52 @@ LADDER_CTX='{"prices":{"latest":{"price":10000}},
   [ "$(numbers_text)" = "$(printf '📐 *数値*\n現在: 現値 10000')" ]
 }
 
+PACE_CTX='{"prices":{"latest":{"price":10000}},
+           "daily":{"status":"ok","volume_pace":{"status":"ok","current_band":{"from":"09:00","to":"09:15"},
+                    "per_sec_now":1000,"pace_x":null,"per_sec_today":null,"profile":"intraday"}}}'
+
+# 板目安の行は現在の行の直後に、今の時間帯の秒間と 1 分ぶん・5 分ぶんを万株で載せる
+@test "numbers: board guide line follows the current line" {
+  run_pb_ctx "$(printf '%s' "$PACE_CTX" | jq -c '.daily += {latest_date: "2026-11-26", high: 10200, low: 9800}')"
+  [ "$status" -eq 0 ]
+  [ "$(numbers_text)" = "$(printf '📐 *数値*\n上値: 11/26 高値 10200（+2%%）\n現在: 現値 10000\n板目安（09:00-09:15）: 秒間 1000株 — 1分ぶん 6万株・5分ぶん 30万株\n下値: 11/26 安値 9800（-2%%）')" ]
+}
+
+# 1 分ぶん・5 分ぶんは 100 株単位に丸め、1 万株未満は株、以上は万株で書く
+@test "numbers: board guide rounds to 100-share lots in the supply-line unit" {
+  run_pb_ctx "$(printf '%s' "$PACE_CTX" | jq -c '.daily.volume_pace.per_sec_now = 37')"
+  [ "$status" -eq 0 ]
+  numbers_text | grep -qxF "板目安（09:00-09:15）: 秒間 37株 — 1分ぶん 2200株・5分ぶん 1.1万株"
+}
+
+# 当日ペースがあれば当日ペースで割り増した秒間を添え、1 分ぶん・5 分ぶんもそれで求める
+@test "numbers: board guide uses today's pace when present" {
+  run_pb_ctx "$(printf '%s' "$PACE_CTX" | jq -c '.daily.volume_pace += {pace_x: 1.5, per_sec_today: 1500}')"
+  [ "$status" -eq 0 ]
+  numbers_text | grep -qxF "板目安（09:00-09:15）: 秒間 1000株 — 1分ぶん 9万株・5分ぶん 45万株 / 当日ペース 1.5倍なら秒間 1500株"
+}
+
+# profile が flat なら時間帯の偏りを反映していない旨を添える
+@test "numbers: flat profile adds a note to the board guide" {
+  run_pb_ctx "$(printf '%s' "$PACE_CTX" | jq -c '.daily.volume_pace.profile = "flat"')"
+  [ "$status" -eq 0 ]
+  numbers_text | grep -qxF "板目安（09:00-09:15）: 秒間 1000株 — 1分ぶん 6万株・5分ぶん 30万株（時間帯の偏り未反映）"
+}
+
+# insufficient・per_sec_now が null・daily が ok でない・volume_pace が無いときは板目安の行が付かない
+@test "numbers: board guide is omitted without a usable volume pace" {
+  local ctx
+  for ctx in \
+    "$(printf '%s' "$PACE_CTX" | jq -c '.daily.volume_pace = {status: "insufficient", current_band: {from: "09:00", to: "09:15"}, per_sec_now: null, pace_x: null, per_sec_today: null, profile: null}')" \
+    "$(printf '%s' "$PACE_CTX" | jq -c '.daily.volume_pace.per_sec_now = null')" \
+    "$(printf '%s' "$PACE_CTX" | jq -c '.daily.status = "stale"')" \
+    "$(printf '%s' "$PACE_CTX" | jq -c 'del(.daily.volume_pace)')"; do
+    run_pb_ctx "$ctx"
+    [ "$status" -eq 0 ]
+    [ "$(numbers_text)" = "$(printf '📐 *数値*\n現在: 現値 10000')" ]
+  done
+}
+
 # 数値行は brief_body (briefs 保存分) には含めない
 @test "numbers: number lines are not part of brief_body" {
   run_pb_ctx '{"prices":{"latest":{"price":10000}},"daily":{"status":"ok","latest_date":"2026-10-26","rsi_14":72}}'

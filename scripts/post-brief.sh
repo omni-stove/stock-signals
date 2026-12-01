@@ -8,7 +8,7 @@
 #     skill は「材料・分析・強気/弱気・方向感」を構造化出力で渡すだけ。
 #   - 太字の headline・方向感・当日の傾き・数値行をサマリーとして親に投稿し、本文・ボリバン・観測行は details として親のスレッドに
 #     1 通でぶら下げる (チャンネルにはサマリーだけが流れる)。
-#   - 数値行 (現在の現値・出来高ペース / 確定足の RSI・ATR・出来高倍率 /
+#   - 数値行 (現在の現値・出来高ペース / 今の時間帯の板目安 / 確定足の RSI・ATR・出来高倍率 /
 #     上値・下値の現値に近い節目 (確定足の高安・MA・20日/52週の高安・信用の推定建値) / 中期の TOPIX比・予想PER /
 #     需給の信用倍率・証金残の前日比) は LLM に
 #     出させず、numctx の実在値からここで決定論で組んで親の context block に貼る。LLM が水準・指標の
@@ -101,13 +101,18 @@ DAY_LINE="$(printf '%s' "$BRIEF_JSON" | jq -r '
 BRIEF_BODY="$(printf '%s\n' "$LEAN_LINE" "$DAY_LINE" "$BODY" | sed '/^$/d')"
 
 # --- 数値行 (決定論): numctx の実在値から組み、親の context block に貼る ----
-# 📐 数値 の見出しの下に 6 行。現在 = 現値 (prices.latest.price、closed なら daily.close) と当日ペース出来高。
+# 📐 数値 の見出しの下に 7 行。現在 = 現値 (prices.latest.price、closed なら daily.close) と当日ペース出来高。
+# 板目安 = daily.volume_pace の今の時間帯の平常秒間出来高と、その 1 分ぶん・5 分ぶんを 100 株単位に丸めた株数。
+# 1 分ぶんは食い切るのに 1 分かかる板 (反発・抵抗になりうる厚さ)、5 分ぶんは簡単には抜けない壁の物差し。
+# 当日ペースがあれば当日ペースで割り増した秒間を添え、1 分ぶん・5 分ぶんもそれで求める。
+# profile=flat なら時間帯の偏りを反映していない旨を添える。daily が ok でないか、volume_pace が無いか
+# insufficient か、per_sec_now が null (板寄せの時間帯) なら出さない。現在の行の直後に置く。
 # 上値 / 下値 = 節目 (daily の確定足の高値・安値・MA25・20日高値・安値、trend の MA75・52週高値・安値、
 # 信用買い残・売り残の推定建値) を現値より上と下に分け、現値に近い順に現値からの距離 (%) を添える。
 # 隣り合う節目の差が現値の LEVEL_OVERLAP_PCT% 以内なら 1 つにまとめて「重なり」と付ける。現値と同じ節目は出さない。
 # まとめた後の節目を片側 LEVEL_MAX 個まで出す。LLM が support / resistance で選んだ節目には ◎ を付け、
 # それより遠くても残す (LLM は節目のキーを選ぶだけで、値はここで引く)。
-# 上値・現在・下値の順に並べ、値の梯子として読ませる。
+# 上値・現在・板目安・下値の順に並べ、値の梯子として読ませる。
 # 確定足 = daily の最新確定足の RSI14・ATR%・出来高倍率。ザラ場中は前営業日の足なので、当日の値とは行を分ける。
 # MA・20日高安は節目に出し、お金の流れ (OBV・CMF) は LLM の 📈 テクニカルが言葉で書くので、この行には載せない。
 # 中期 = TOPIX 比 20 日超過リターン / 予想 PER。
@@ -126,6 +131,20 @@ if [[ -n "$NUMCTX_FILE" && -s "$NUMCTX_FILE" ]] && jq -e . "$NUMCTX_FILE" >/dev/
     [ ((.prices.latest.price // .daily.close) as $v | if $v != null then "現値 \($v)" else empty end),
       (.daily.vol_x_20d_intraday as $v | if $v != null then "出来高 当日ペース\($v)倍" else empty end) ]
     | if length == 0 then "" else "現在: " + join(" / ") end' "$NUMCTX_FILE")"
+
+  BOARD_LINE="$(jq -r '
+    def qty: if fabs >= 10000 then "\((. / 1000 | round) / 10)万株" else "\(.)株" end;
+    def lot: (. / 100 | round) * 100;
+    (.daily // {}) as $d
+    | ($d.volume_pace // {}) as $v
+    | if ($d.status // "ok") != "ok" or ($v.status // "insufficient") != "ok" or $v.per_sec_now == null then "" else
+      ($v.pace_x != null and $v.per_sec_today != null) as $today
+      | (if $today then $v.per_sec_today else $v.per_sec_now end) as $s
+      | "板目安（\($v.current_band.from)-\($v.current_band.to)）: 秒間 \($v.per_sec_now)株"
+        + " — 1分ぶん \($s * 60 | lot | qty)・5分ぶん \($s * 300 | lot | qty)"
+        + (if $today then " / 当日ペース \($v.pace_x)倍なら秒間 \($v.per_sec_today)株" else "" end)
+        + (if $v.profile == "flat" then "（時間帯の偏り未反映）" else "" end)
+      end' "$NUMCTX_FILE")"
 
   PICKS="$(printf '%s' "$BRIEF_JSON" | jq -c '{support: (.support // null), resistance: (.resistance // null)}')"
   LEVELS="$(jq -r --argjson pick "$PICKS" --argjson near "$LEVEL_OVERLAP_PCT" --argjson max "$LEVEL_MAX" '
@@ -193,7 +212,7 @@ if [[ -n "$NUMCTX_FILE" && -s "$NUMCTX_FILE" ]] && jq -e . "$NUMCTX_FILE" >/dev/
            else "証金 前日比 " + join("・") + (if $j.date != null then "（\($j.date) 時点）" else "" end) end) ]
     | if length == 0 then "" else "需給: " + join(" / ") end' "$NUMCTX_FILE")"
 
-  NUMBERS="$(printf '%s\n' "$UPPER_LINE" "$CURRENT_LINE" "$LOWER_LINE" "$CONFIRMED_LINE" "$MEDIUM_LINE" "$SUPPLY_LINE" | sed '/^$/d')"
+  NUMBERS="$(printf '%s\n' "$UPPER_LINE" "$CURRENT_LINE" "$BOARD_LINE" "$LOWER_LINE" "$CONFIRMED_LINE" "$MEDIUM_LINE" "$SUPPLY_LINE" | sed '/^$/d')"
   NUMBERS="${NUMBERS:+📐 *数値*
 ${NUMBERS}}"
 

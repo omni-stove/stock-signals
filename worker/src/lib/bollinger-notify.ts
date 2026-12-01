@@ -71,8 +71,7 @@ function selectBollingerAlerts(
 		if (rows.length === 0 || rows[rows.length - 1].date !== today) continue;
 		const bands = computeBollinger(rows);
 		const prevState = computeBollinger(rows.slice(0, -1)).state;
-		if (isAlert(prevState, bands.state))
-			out.push({ ticker, prevState, bands });
+		if (isAlert(prevState, bands.state)) out.push({ ticker, prevState, bands });
 	}
 	return out;
 }

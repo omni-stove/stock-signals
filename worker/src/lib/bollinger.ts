@@ -36,7 +36,7 @@ export type BollingerScenarioCase =
 	| "lower";
 
 /** 翌営業日の終値を `close` と仮定したときの、翌日のバンド。 */
-export interface BollingerScenario {
+interface BollingerScenario {
 	case: BollingerScenarioCase;
 	close: number;
 	middle: number;

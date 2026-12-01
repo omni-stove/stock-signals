@@ -1,6 +1,7 @@
 // Cloudflare Worker: Cron Trigger の配線。
 // 発火した cron 式を event.cron で判別して取得種別に振り分ける。
 
+import { notifyBollingerScenarios } from "./bollinger-notify";
 import type { Env } from "./env";
 import { jpSqWeek } from "./event-context";
 import { remindUpcomingEvents } from "./event-reminder";
@@ -152,7 +153,8 @@ async function notifyFreshNews(env: Env, intake: ArticleIntake): Promise<void> {
 //                           立てないため。下の isNoonIntakeSlot 参照)。
 //                           JST 15:00 相当の最終スロット (isPreCloseSlot) では大引け前にその時点の材料
 //                           だけで翌日寄り越えの玉を判断するため、intake 同様に全銘柄を無条件判定する。
-//   - eod    (16:00 引け後): daily (+TOPIX/日経225) + fundamentals + 決算予定日 + ピア決算日 + 指数入替
+//   - eod    (16:00 引け後): daily (+TOPIX/日経225) + fundamentals + 決算予定日 + ピア決算日 + 指数入替。
+//                           日足の収集後にボリバンの通知を出す。
 // eod / flows / intake の記事収集 (と昼スロットの IR + 適時開示) は、ジョブを 1 つずつ別 invocation で
 // 回す (fan-out.ts)。
 const MORNING_INTAKE_CRON = "30 23 * * *";
@@ -413,6 +415,13 @@ export async function runScheduled(
 			console.error("forced-liquidation failed:", err);
 			return null;
 		});
+		// 日足が揃った後にボリバンの通知を出す。LLM ワークフローは起動しない。
+		const bb = await notifyBollingerScenarios(env, event.scheduledTime).catch(
+			(err) => {
+				console.error("bollinger notify failed:", err);
+				return null;
+			},
+		);
 		// ポジション事実レポートは当夜に GitHub Actions (position-report) へ委譲する。建玉を持つ
 		// ユーザーがいれば repository_dispatch (position-report) を 1 回撃つだけ。ワークフローが
 		// /position-users で userId を引き、ユーザーごとに /position-context を読んで LLM が建玉に
@@ -439,6 +448,7 @@ export async function runScheduled(
 				jobs: eodJobs,
 				failed: eodFailed,
 				...(fl ? { forcedLiquidation: fl.results } : {}),
+				...(bb ? { bollinger: bb } : {}),
 				...(pr ? { positionReview: pr } : {}),
 			}),
 		);

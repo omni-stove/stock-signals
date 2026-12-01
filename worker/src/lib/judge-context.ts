@@ -6,6 +6,7 @@
 //   - 出力キーは snake_case。
 //   - 丸め: long_chg/short_chg は floor1 (小数第1位切り捨て)。
 
+import { computeBollinger } from "./bollinger";
 import type { ConsensusMention } from "./consensus-mentions";
 import {
 	computeDailyIndicators,
@@ -524,6 +525,24 @@ export function buildDaily(
 		cmf_20d: ind.cmf_20d,
 		volume_quality: ind.volume_quality,
 		momentum_state: ind.momentum_state,
+	};
+}
+
+/**
+ * status が ok の daily ブロックに、rows (日足、昇順・降順どちらでも可) から算出したボリンジャーバンドを
+ * `bollinger` として足す。ok 以外のブロックはそのまま返す。state が insufficient なら
+ * `{ state: "insufficient" }` だけを載せる。
+ * buildDaily の短期窓ではバンド幅の分位 (120 本) が埋まらないので、rows には約1年分の日足を渡す。
+ */
+export function withBollinger(
+	block: Record<string, unknown>,
+	rows: DailyRow[],
+): Record<string, unknown> {
+	if (block.status !== "ok") return block;
+	const bb = computeBollinger(rows);
+	return {
+		...block,
+		bollinger: bb.state === "insufficient" ? { state: bb.state } : bb,
 	};
 }
 
@@ -1437,6 +1456,48 @@ if (import.meta.vitest) {
 		it("today 未指定なら鮮度判定しない (後方互換)", () => {
 			const rows = desc(Array.from({ length: 30 }, (_, i) => 10 + i));
 			expect(buildDaily(rows).status).toBe("ok");
+		});
+	});
+
+	describe("withBollinger", () => {
+		const rowsOf = (closes: number[]): DailyRow[] =>
+			closes
+				.map((c, i) => ({
+					date: `d${String(i).padStart(4, "0")}`,
+					high: c + 1,
+					low: c - 1,
+					close: c,
+				}))
+				.reverse();
+		const calm = [
+			...Array.from({ length: 100 }, (_, i) => 100 + 8 * Math.sin(i / 3)),
+			...Array.from({ length: 40 }, (_, i) => (i % 2 === 0 ? 100 : 100.5)),
+		];
+
+		it("ok の daily に computeBollinger の結果をそのまま載せる", () => {
+			const rows = rowsOf(calm);
+			const out = withBollinger({ status: "ok", rows_n: 70 }, rows);
+			expect(out.status).toBe("ok");
+			expect(out.rows_n).toBe(70);
+			expect(out.bollinger).toEqual(computeBollinger(rows));
+			expect((out.bollinger as { state: string }).state).toBe("squeeze");
+		});
+
+		it("state が insufficient なら state だけを載せる", () => {
+			const out = withBollinger(
+				{ status: "ok" },
+				rowsOf(Array.from({ length: 30 }, (_, i) => 100 + i)),
+			);
+			expect(out.bollinger).toEqual({ state: "insufficient" });
+		});
+
+		it("ok 以外の daily には足さない", () => {
+			const stale = {
+				status: "stale",
+				rows_n: 30,
+				latest_date: "2026-06-30",
+			};
+			expect(withBollinger(stale, rowsOf(calm))).toEqual(stale);
 		});
 	});
 

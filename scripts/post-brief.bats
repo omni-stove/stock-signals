@@ -405,6 +405,82 @@ numbers_text() {
   [ "$(printf '%s' "$p" | jq -r '.blocks[-1].type')" = "context" ]
 }
 
+# === bollinger: daily.bollinger から組むボリバンの行 (details に 1 section) =====
+
+BB_CTX='{"prices":{"latest":{"price":10000}},
+         "daily":{"status":"ok","latest_date":"2026-11-27",
+                  "bollinger":{"state":"squeeze","middle":10000,"upper":10320.5,"lower":9679.5,
+                               "width_pct":6.42,"width_pctile":5,"atr":150,
+                               "scenarios":[
+                                 {"case":"upper","close":10320.5,"middle":10016,"upper":10400,"lower":9632,"width_pct":7.67,"width_chg_pct":19.5},
+                                 {"case":"plus_atr","close":10150,"middle":10008,"upper":10350,"lower":9666,"width_pct":6.83,"width_chg_pct":6.4},
+                                 {"case":"flat","close":10000,"middle":10000,"upper":10300,"lower":9700,"width_pct":6,"width_chg_pct":-6.5},
+                                 {"case":"minus_atr","close":9850,"middle":9992,"upper":10330,"lower":9654,"width_pct":6.77,"width_chg_pct":5.5},
+                                 {"case":"lower","close":9679.5,"middle":9984,"upper":10368,"lower":9600,"width_pct":7.69,"width_chg_pct":19.8}],
+                               "expand_above":10210,"expand_below":9790}}}'
+
+# details のうちボリバンの section の本文を返す (無ければ空)。
+bollinger_text() {
+  payload_for "/slack/post" | jq -r '.details.blocks[] | .text.text | select(startswith("📊 *ボリバン*"))'
+}
+
+# 状態・現在のバンド・拡大の境目・終値ごとの幅の変化が numctx の値のまま 1 section に載る
+@test "bollinger: state, bands, thresholds and scenarios render as one details section" {
+  run_pb_ctx "$BB_CTX"
+  [ "$status" -eq 0 ]
+  [ "$(bollinger_text)" = "$(printf '📊 *ボリバン*: スクイーズ（11/27 確定足）\n幅 6.42%%（120日分位 5） / 中心 10000 / 上限 10320.5 / 下限 9679.5\n翌営業日の終値が 10210 超か 9790 未満で幅が広がる\n翌営業日の終値ごとの幅: 上限 10320.5 → 幅 +19.5%% / +1ATR 10150 → 幅 +6.4%% / 据え置き 10000 → 幅 -6.5%% / -1ATR 9850 → 幅 +5.5%% / 下限 9679.5 → 幅 +19.8%%')" ]
+  local p; p="$(payload_for "/slack/post")"
+  # 本文グループ (新着・強気) の後ろに付く
+  [ "$(printf '%s' "$p" | jq -r '.details.blocks | length')" -eq 3 ]
+  printf '%s' "$p" | jq -e '.details.blocks[2].text.text | startswith("📊 *ボリバン*")' >/dev/null
+  printf '%s' "$p" | jq -e '.details.text | test("ボリバン")' >/dev/null
+  # 親の数値行にも brief_body にも載らない
+  [ "$(printf '%s' "$p" | jq -r '[.blocks[] | tostring | select(test("ボリバン"))] | length')" -eq 0 ]
+  [ "$(printf '%s' "$p" | jq -r '.brief_body | test("ボリバン")')" = "false" ]
+}
+
+# ATR が無く ±1ATR のシナリオを欠くときは、ある分だけを並べる
+@test "bollinger: scenarios without ATR list only the cases present" {
+  run_pb_ctx "$(printf '%s' "$BB_CTX" | jq -c '.daily.bollinger |= (.atr = null | .scenarios |= map(select(.case | test("atr") | not)))')"
+  [ "$status" -eq 0 ]
+  bollinger_text | grep -qxF "翌営業日の終値ごとの幅: 上限 10320.5 → 幅 +19.5% / 据え置き 10000 → 幅 -6.5% / 下限 9679.5 → 幅 +19.8%"
+}
+
+# 上限沿いのウォークは状態名を日本語で出す
+@test "bollinger: walking_upper renders as an upper band walk" {
+  run_pb_ctx "$(printf '%s' "$BB_CTX" | jq -c '.daily.bollinger.state = "walking_upper"')"
+  [ "$status" -eq 0 ]
+  bollinger_text | head -n1 | grep -qxF "📊 *ボリバン*: 上限沿いのバンドウォーク（11/27 確定足）"
+}
+
+# state が insufficient なら行を出さない
+@test "bollinger: insufficient state adds no section" {
+  run_pb_ctx '{"prices":{"latest":{"price":10000}},
+               "daily":{"status":"ok","latest_date":"2026-11-27","bollinger":{"state":"insufficient"}}}'
+  [ "$status" -eq 0 ]
+  [ -z "$(bollinger_text)" ]
+  [ "$(payload_for "/slack/post" | jq -r '.details.text | test("ボリバン")')" = "false" ]
+}
+
+# daily が ok でなければ bollinger があっても行を出さず、daily が無くても出さない
+@test "bollinger: non-ok or absent daily adds no section" {
+  run_pb_ctx "$(printf '%s' "$BB_CTX" | jq -c '.daily.status = "stale"')"
+  [ "$status" -eq 0 ]
+  [ -z "$(bollinger_text)" ]
+  run_pb_ctx '{"prices":{"latest":{"price":10000}}}'
+  [ "$status" -eq 0 ]
+  [ -z "$(bollinger_text)" ]
+}
+
+# 観測行 (強制フロー) はボリバンの後ろ、details の末尾に付く
+@test "bollinger: observations follow the bollinger section" {
+  FETCH_FORCED_JSON='{"rows":[{"stance":"building","summary":"toss 285A"}]}' run_pb_ctx "$BB_CTX"
+  [ "$status" -eq 0 ]
+  local p; p="$(payload_for "/slack/post")"
+  printf '%s' "$p" | jq -e '.details.blocks[-2].text.text | startswith("📊 *ボリバン*")' >/dev/null
+  printf '%s' "$p" | jq -e '.details.blocks[-1].text.text | test("強制フロー観測")' >/dev/null
+}
+
 # === forced: 強制決済スコアの観測行を本文末尾に貼る (LLM には渡さない) =======
 
 # stance!=none の行があれば最終 block に "強制フロー観測" 行が付く

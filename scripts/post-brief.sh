@@ -6,7 +6,7 @@
 #   - skill 本体に curl を叩かせない。投稿経路 (Worker /slack/post, Bearer 認証, kind 付与,
 #     channel 省略, 503=Bot未設定→stdout フォールバック) は決定論的なのでこのスクリプトが持つ。
 #     skill は「材料・分析・強気/弱気・方向感」を構造化出力で渡すだけ。
-#   - 太字の headline・方向感・当日の傾き・数値行をサマリーとして親に投稿し、本文・観測行は details として親のスレッドに
+#   - 太字の headline・方向感・当日の傾き・数値行をサマリーとして親に投稿し、本文・ボリバン・観測行は details として親のスレッドに
 #     1 通でぶら下げる (チャンネルにはサマリーだけが流れる)。
 #   - 数値行 (現在の現値・出来高ペース / 確定足の MA5・レンジ位置・RSI・ATR・出来高倍率・OBV・CMF /
 #     上値・下値の節目 (確定足の高安・MA・20日/52週の高安・信用の推定建値) / 中期の TOPIX比・予想PER /
@@ -112,8 +112,11 @@ BRIEF_BODY="$(printf '%s\n' "$LEAN_LINE" "$DAY_LINE" "$BODY" | sed '/^$/d')"
 # 需給 = 信用倍率と週次の集計基準日 (margin.latest_date)、日次の証金残 (margin.jsf) の融資残・貸株残と前日比。
 # どれも値があるものだけを " / " 連結し、値が 1 つも無ければ行ごとスキップする。
 # daily が insufficient/stale なら確定足の行は出さない。
+# ボリバン = daily.bollinger の状態・現在のバンド・幅が広がる翌営業日の終値の境目・終値の仮定ごとの幅の変化率。
+# 親ではなく details に 1 section で付ける。daily が ok でないか、state が insufficient なら出さない。
 LEVEL_OVERLAP_PCT=1
 NUMBERS=""
+BOLLINGER=""
 if [[ -n "$NUMCTX_FILE" && -s "$NUMCTX_FILE" ]] && jq -e . "$NUMCTX_FILE" >/dev/null 2>&1; then
   CURRENT_LINE="$(jq -r '
     [ ((.prices.latest.price // .daily.close) as $v | if $v != null then "現値 \($v)" else empty end),
@@ -199,6 +202,31 @@ if [[ -n "$NUMCTX_FILE" && -s "$NUMCTX_FILE" ]] && jq -e . "$NUMCTX_FILE" >/dev/
   NUMBERS="$(printf '%s\n' "$UPPER_LINE" "$CURRENT_LINE" "$LOWER_LINE" "$CONFIRMED_LINE" "$MEDIUM_LINE" "$SUPPLY_LINE" | sed '/^$/d')"
   NUMBERS="${NUMBERS:+📐 *数値*
 ${NUMBERS}}"
+
+  BOLLINGER="$(jq -r '
+    def signed: "\(if . > 0 then "+" else "" end)\(.)";
+    (.daily // {}) as $d
+    | ($d.bollinger // {}) as $b
+    | if ($d.status // "ok") != "ok" or ($b.state // "insufficient") == "insufficient" then "" else
+      ({squeeze:"スクイーズ",expanding:"拡大",contracting:"収縮",
+        walking_upper:"上限沿いのバンドウォーク",walking_lower:"下限沿いのバンドウォーク",
+        normal:"平常"}[$b.state] // $b.state) as $state
+      | ({upper:"上限",plus_atr:"+1ATR",flat:"据え置き",minus_atr:"-1ATR",lower:"下限"}) as $case
+      | [ "📊 *ボリバン*: \($state)（\($d.latest_date // "最新") 確定足）",
+          ([ (if $b.width_pct != null
+              then "幅 \($b.width_pct)%" + (if $b.width_pctile != null then "（120日分位 \($b.width_pctile)）" else "" end)
+              else empty end),
+             ($b.middle as $v | if $v != null then "中心 \($v)" else empty end),
+             ($b.upper as $v | if $v != null then "上限 \($v)" else empty end),
+             ($b.lower as $v | if $v != null then "下限 \($v)" else empty end) ]
+           | if length == 0 then empty else join(" / ") end),
+          (if $b.expand_above != null and $b.expand_below != null
+           then "翌営業日の終値が \($b.expand_above) 超か \($b.expand_below) 未満で幅が広がる" else empty end),
+          ((($b.scenarios // [])
+            | map("\($case[.case] // .case) \(.close) → 幅 \(.width_chg_pct | signed)%"))
+           | if length == 0 then empty else "翌営業日の終値ごとの幅: " + join(" / ") end) ]
+      | join("\n")
+      end' "$NUMCTX_FILE")"
 fi
 
 # --- 強制決済スコアの観測行を D1 から引く (LLM には渡さない。投稿末尾に貼るだけ) -----
@@ -248,16 +276,18 @@ if [[ -n "$REBAL_LINE" ]]; then
 }📅 *リバランス窓*: ${REBAL_LINE}"
 fi
 
-# 親 = 太字の headline → 方向感 → 当日 → 数値行 (context block)。details = 本文グループ → 観測行 (1 行 1 section)。
+# 親 = 太字の headline → 方向感 → 当日 → 数値行 (context block)。
+# details = 本文グループ → ボリバン (複数行で 1 section) → 観測行 (1 行 1 section)。
 # LLM 由来の文字列はリテラル "\n" を本物の改行へ正規化する (どちらで来ても同じ結果になる)。
 # brief_body は LLM 由来の本文素テキスト。Worker /slack/post が briefs テーブルに upsert する。
 # Slack に見せるブロックだけ YYYY-MM-DD を年なし・ゼロ埋めなしの M/D にする (noyear)。text と brief_body は briefs に
 # 保存されて position-report の LLM 入力に回り、年をまたぐ日付を取り違えないよう年付きのまま渡す。
-DETAILS_TEXT="$(printf '%s\n' "$BODY" "$OBSERVATIONS" | sed '/^$/d')"
+DETAILS_TEXT="$(printf '%s\n' "$BODY" "$BOLLINGER" "$OBSERVATIONS" | sed '/^$/d')"
 PAYLOAD="$(jq -n \
   --arg ticker "$TICKER" \
   --arg headline "$HEADLINE" \
   --argjson sections "$SECTIONS_JSON" \
+  --arg bollinger "$BOLLINGER" \
   --arg observations "$OBSERVATIONS" \
   --arg numbers "$NUMBERS" \
   --arg lean "$LEAN_LINE" \
@@ -279,6 +309,7 @@ PAYLOAD="$(jq -n \
     details: {
       text: ($details_text | noyear),
       blocks: (($sections | map(gsub("\\\\n"; "\n") | section))
+        + (if $bollinger == "" then [] else [$bollinger | section] end)
         + [$observations | gsub("\\\\n"; "\n") | split("\n")[] | select(length > 0) | section])
     }
   }')"

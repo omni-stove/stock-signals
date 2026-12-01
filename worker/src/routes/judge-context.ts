@@ -431,12 +431,7 @@ judgeContext.get("/judge-context", async (c: Context<{ Bindings: Env }>) => {
 			volume: prices.volume,
 		})
 		.from(prices)
-		.where(
-			and(
-				eq(prices.ticker, code),
-				gte(prices.fetchedAt, paceSince),
-			),
-		)
+		.where(and(eq(prices.ticker, code), gte(prices.fetchedAt, paceSince)))
 		.all()) as PriceSnapshot[];
 	// buildVolumePace は読めない now で throw する。resolveMarketPhase と同じくサーバ時刻に倒す。
 	const volumePace = buildVolumePace({

@@ -747,9 +747,7 @@ if (import.meta.vitest) {
 				calendarEventDates("2026-09-29", "2026-11-08").map(
 					({ date, label }) => ({ date, label }),
 				),
-			).toEqual(
-				upcoming.slice().sort((a, b) => a.date.localeCompare(b.date)),
-			);
+			).toEqual(upcoming.slice().sort((a, b) => a.date.localeCompare(b.date)));
 		});
 		it("from > to は空", () => {
 			expect(calendarEventDates("2026-10-02", "2026-10-01")).toEqual([]);

@@ -234,9 +234,7 @@ function exDividendDates(
  * 1 日に複数の理由が重なるときは earnings → sq → index_rebalance → index_change → ex_dividend の
  * 先にあるものを 1 つだけ付ける。outlier は、それらを除いて残った日のうち出来高が中央値の 3 倍を超える日。
  */
-export function volumeExclusionDays(
-	input: ExclusionInput,
-): VolumeExclusion[] {
+export function volumeExclusionDays(input: ExclusionInput): VolumeExclusion[] {
 	const { from, to } = exclusionWindow(input.today);
 	const reasons = new Map<string, ExclusionReason>();
 	const add = (date: string, reason: ExclusionReason) => {

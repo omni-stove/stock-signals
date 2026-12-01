@@ -316,7 +316,7 @@ function checkIndexAnnouncement(today: string): string[] {
 // 対象は日付計算で出せるもの (日本SQ/米メジャーSQ/指数リバランス・定期入替) のみ。
 // FOMC/日銀/ピア決算は macro_events を持つ呼び出し側が合流させる。
 
-export type CalendarEventKind = "jp_sq" | "us_sq" | "index_rebalance";
+type CalendarEventKind = "jp_sq" | "us_sq" | "index_rebalance";
 
 export interface CalendarEvent {
 	date: string;

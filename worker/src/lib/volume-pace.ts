@@ -274,9 +274,7 @@ export function volumeExclusionDays(input: ExclusionInput): VolumeExclusion[] {
 				if ((r.volume as number) > med * OUTLIER_X) add(r.date, "outlier");
 	}
 
-	return [...reasons]
-		.map(([date, reason]) => ({ date, reason }))
-		.sort(byDate);
+	return [...reasons].map(([date, reason]) => ({ date, reason })).sort(byDate);
 }
 
 /**
@@ -413,10 +411,7 @@ export function intradayProfile(
 // 平常日が min (JST 0 時からの分) までに 1 日の出来高の何割をこなしたかの平均。
 function cumFracAt(p: IntradayProfile, min: number): number {
 	if (p.profile === "flat") return sessionElapsedMin(min) / SESSION_MIN;
-	const sum = p.curves.reduce(
-		(a, c) => a + cumAt(c.points, min) / c.total,
-		0,
-	);
+	const sum = p.curves.reduce((a, c) => a + cumAt(c.points, min) / c.total, 0);
 	return sum / p.curves.length;
 }
 

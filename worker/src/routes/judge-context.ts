@@ -435,8 +435,7 @@ judgeContext.get("/judge-context", async (c: Context<{ Bindings: Env }>) => {
 		.all()) as PriceSnapshot[];
 	// buildVolumePace は読めない now で throw する。resolveMarketPhase と同じくサーバ時刻に倒す。
 	const volumePace = buildVolumePace({
-		now:
-			now != null && jstClock(now) ? now : new Date(epochNow).toISOString(),
+		now: now != null && jstClock(now) ? now : new Date(epochNow).toISOString(),
 		code,
 		dailyDesc: dailyRows,
 		quarters: quarterRows,

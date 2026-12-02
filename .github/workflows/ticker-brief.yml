@@ -198,7 +198,9 @@ jobs:
               pre-open, the `premarket` gap; in-session, `prices.trajectory` with `daily.vol_x_20d_intraday`.
             - Confirm with where supply sits: `margin.long_cost_dev_pct` slightly below zero → 戻り売り near the
               cost, well below → 投げ fuel; `margin.short_cost_dev_pct` above zero → 踏み fuel, stronger with a
-              `short_interest.lending.fee_streak_days` streak; the `margin.jsf` change for the direction; the
+              `short_interest.lending.fee_streak_days` streak; a low
+              `margin.long_profit_share_pct` / `margin.short_profit_share_pct` only confirms that side's 投げ / 踏み
+              fuel, null → ignore; the `margin.jsf` change for the direction; the
               `daily` bar's `high` / `low` / `close` as the nearest 節目 (in-session, the prior day's).
             - Ignore for `day`: `valuation`, `revisions`, `trend`, `relative`, and materials whose effect plays out
               over weeks.

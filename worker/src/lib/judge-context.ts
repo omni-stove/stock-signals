@@ -14,7 +14,12 @@ import {
 	maDevPct,
 	withMovingAverages,
 } from "./indicators";
-import { avgCost, estimateCostLots } from "./margin-cost";
+import {
+	avgCost,
+	type CostLot,
+	estimateCostLots,
+	profitSharePct,
+} from "./margin-cost";
 import {
 	classifyUsSession,
 	type MacroRow,
@@ -336,10 +341,12 @@ export interface MarginRow {
 export interface MarginCost {
 	long_cost: number | null;
 	short_cost: number | null;
+	long_lots: CostLot[] | null;
+	short_lots: CostLot[] | null;
 }
 
 /**
- * 信用買い残・売り残の推定平均建値 (円、整数丸め) を返す。marginDesc は信用残 (date 降順)、
+ * 信用買い残・売り残の推定建値ロットと、その平均建値 (円、整数丸め) を返す。marginDesc は信用残 (date 降順)、
  * dailyDesc は日足 (date 降順)。建値の推定は margin-cost.ts の estimateCostLots。
  */
 export function estimateMarginCost(
@@ -360,16 +367,30 @@ export function estimateMarginCost(
 			barsAsc,
 		);
 		const cost = lots ? avgCost(lots) : null;
-		return cost == null ? null : Math.round(cost);
+		return { lots, cost: cost == null ? null : Math.round(cost) };
 	};
+	const long = side((r) => r.long_qty);
+	const short = side((r) => r.short_qty);
 	return {
-		long_cost: side((r) => r.long_qty),
-		short_cost: side((r) => r.short_qty),
+		long_cost: long.cost,
+		short_cost: short.cost,
+		long_lots: long.lots,
+		short_lots: short.lots,
 	};
 }
 
+function profitShare(
+	lots: CostLot[] | null,
+	side: "long" | "short",
+	price: number | null,
+): number | null {
+	if (lots == null || price == null) return null;
+	const pct = profitSharePct(lots, side, price);
+	return pct == null ? null : Math.round(pct);
+}
+
 // jsf は日次の証金残 (jsf-balance.ts の buildJsfBalance)。週次の行が無くても jsf があれば ok で返す。
-// cost を渡すと推定建値と、refPrice (現値) の建値からの乖離率を足す。
+// cost を渡すと推定建値と、refPrice (現値) の建値からの乖離率、refPrice で含み益にある建玉の割合 (%、整数丸め) を足す。
 export function buildMargin(
 	rows: MarginRow[],
 	jsf: Record<string, unknown> | null = null,
@@ -398,8 +419,14 @@ export function buildMargin(
 			? {
 					long_cost: cost.long_cost,
 					long_cost_dev_pct: maDevPct(refPrice, cost.long_cost),
+					long_profit_share_pct: profitShare(cost.long_lots, "long", refPrice),
 					short_cost: cost.short_cost,
 					short_cost_dev_pct: maDevPct(refPrice, cost.short_cost),
+					short_profit_share_pct: profitShare(
+						cost.short_lots,
+						"short",
+						refPrice,
+					),
 				}
 			: {}),
 		...(jsf ? { jsf } : {}),
@@ -1286,17 +1313,27 @@ if (import.meta.vitest) {
 			).toEqual(jsf);
 			expect(buildMargin([], jsf)).toEqual({ status: "ok", rows_n: 0, jsf });
 		});
-		it("cost を渡すと推定建値と現値の乖離率を足す", () => {
+		it("cost を渡すと推定建値と現値の乖離率、含み益の建玉割合を足す", () => {
 			const out = buildMargin(
 				[{ date: "2026-06-19", long_qty: 150, short_qty: 40, ratio: 3.75 }],
 				null,
-				{ long_cost: 1000, short_cost: null },
+				{
+					long_cost: 1000,
+					short_cost: null,
+					long_lots: [
+						{ cost: 800, qty: 50 },
+						{ cost: 1100, qty: 100 },
+					],
+					short_lots: null,
+				},
 				900,
 			);
 			expect(out.long_cost).toBe(1000);
 			expect(out.long_cost_dev_pct).toBe(-10);
+			expect(out.long_profit_share_pct).toBe(33);
 			expect(out.short_cost).toBeNull();
 			expect(out.short_cost_dev_pct).toBeNull();
+			expect(out.short_profit_share_pct).toBeNull();
 		});
 	});
 
@@ -1317,7 +1354,15 @@ if (import.meta.vitest) {
 				[bar("2026-01-15", 1300), bar("2026-01-09", 1000)],
 			);
 			// 買い: 100@1000 + 50@1300 → 1100。売り: 増減なしで 40@1000
-			expect(out).toEqual({ long_cost: 1100, short_cost: 1000 });
+			expect(out).toEqual({
+				long_cost: 1100,
+				short_cost: 1000,
+				long_lots: [
+					{ cost: 1000, qty: 100 },
+					{ cost: 1300, qty: 50 },
+				],
+				short_lots: [{ cost: 1000, qty: 40 }],
+			});
 		});
 		it("初回集計日以前の日足が無ければ null", () => {
 			expect(
@@ -1325,7 +1370,12 @@ if (import.meta.vitest) {
 					[{ date: "2026-01-09", long_qty: 100, short_qty: 40 }],
 					[bar("2026-01-15", 1000)],
 				),
-			).toEqual({ long_cost: null, short_cost: null });
+			).toEqual({
+				long_cost: null,
+				short_cost: null,
+				long_lots: null,
+				short_lots: null,
+			});
 		});
 	});
 

@@ -89,6 +89,23 @@ export function avgCost(lots: CostLot[]): number | null {
 }
 
 /**
+ * 価格 `price` で含み益にあるロットの量が全ロットに占める割合 (%) を返す。買い方 (long) は建値が
+ * `price` より下のロット、売り方 (short) は建値が `price` より上のロット。ロットが無ければ null。
+ */
+export function profitSharePct(
+	lots: CostLot[],
+	side: "long" | "short",
+	price: number,
+): number | null {
+	const total = lots.reduce((s, l) => s + l.qty, 0);
+	if (total <= 0) return null;
+	const inProfit = lots
+		.filter((l) => (side === "long" ? l.cost < price : l.cost > price))
+		.reduce((s, l) => s + l.qty, 0);
+	return (inProfit / total) * 100;
+}
+
+/**
  * `refPrice` から `close` までの値動きで追証ラインを新たに越えたロットの量 (千株) を返す。
  * 買い方 (long) は終値が建値の (1 - callLossPct%) を割ったロットのうち、`refPrice` ではまだ
  * 割っていなかったもの。売り方 (short) は建値の (1 + callLossPct%) で符号を逆にして同じ。
@@ -211,6 +228,26 @@ if (import.meta.vitest) {
 		it("short: 建値の 10% 上を新たに抜けたロット", () => {
 			// 終値 1200: 1000 (ライン 1100) を抜け。基準 1050 ではまだ抜けていない
 			expect(newlyCalledQty(lots, "short", 1200, 1050, 10)).toBe(30);
+		});
+	});
+
+	describe("profitSharePct", () => {
+		const lots: CostLot[] = [
+			{ cost: 1000, qty: 30 },
+			{ cost: 1200, qty: 50 },
+			{ cost: 1500, qty: 20 },
+		];
+		it("long: 建値が価格より下のロットの割合", () => {
+			expect(profitSharePct(lots, "long", 1300)).toBe(80);
+		});
+		it("short: 建値が価格より上のロットの割合", () => {
+			expect(profitSharePct(lots, "short", 1300)).toBe(20);
+		});
+		it("建値ちょうどは含み益に数えない", () => {
+			expect(profitSharePct(lots, "long", 1000)).toBe(0);
+		});
+		it("ロットが無ければ null", () => {
+			expect(profitSharePct([], "long", 1000)).toBeNull();
 		});
 	});
 }

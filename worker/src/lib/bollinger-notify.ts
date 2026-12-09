@@ -102,6 +102,7 @@ function alertLines(a: BollingerAlert): string[] {
 	}
 	lines.push(
 		`拡大に転じる終値: ${price(b.expand_above)} 超 / ${price(b.expand_below)} 未満`,
+		`抜ける終値: ${price(b.break_above)} 超で上抜け / ${price(b.break_below)} 未満で下抜け`,
 	);
 	return lines;
 }
@@ -346,10 +347,12 @@ if (import.meta.vitest) {
 		],
 		expand_above: 1221.12,
 		expand_below: 1180,
+		break_above: 1241.3,
+		break_below: 1162.7,
 	};
 
 	describe("formatBollingerAlert", () => {
-		it("凡例の 1 行目に続けて、銘柄・状態・バンド幅と分位・シナリオの上限と下限・拡大の境目を並べる", () => {
+		it("凡例の 1 行目に続けて、銘柄・状態・バンド幅と分位・シナリオの上限と下限・拡大と抜けの境目を並べる", () => {
 			const text = formatBollingerAlert(TODAY, {
 				ticker: "285A",
 				prevState: "squeeze",
@@ -363,6 +366,7 @@ if (import.meta.vitest) {
 				"  現上限 1,234.5 → 上限 1,240.25 / 下限 1,165.75 (幅 +7.7%)",
 				"  据え置き 1,210 → 上限 1,230 / 下限 1,172 (幅 -16.0%)",
 				"拡大に転じる終値: 1,221.12 超 / 1,180 未満",
+				"抜ける終値: 1,241.3 超で上抜け / 1,162.7 未満で下抜け",
 			]);
 		});
 

@@ -119,7 +119,7 @@ BRIEF_BODY="$(printf '%s\n' "$LEAN_LINE" "$DAY_LINE" "$BODY" | sed '/^$/d')"
 # 需給 = 信用倍率と週次の集計基準日 (margin.latest_date)、日次の証金残 (margin.jsf) の融資残・貸株残の前日比。
 # どれも値があるものだけを " / " 連結し、値が 1 つも無ければ行ごとスキップする。
 # daily が insufficient/stale なら確定足の行は出さない。
-# ボリバン = daily.bollinger の状態・現在のバンド・幅が広がる翌営業日の終値の境目。
+# ボリバン = daily.bollinger の状態・現在のバンド・幅が広がる / バンドを抜ける翌営業日の終値の境目。
 # 終値の仮定ごとの幅は引け後の bollinger-notify が出すので、ここでは出さない。
 # 親ではなく details に 1 section で付ける。daily が ok でないか、state が insufficient なら出さない。
 LEVEL_OVERLAP_PCT=1
@@ -232,7 +232,9 @@ ${NUMBERS}}"
              ($b.lower as $v | if $v != null then "下限 \($v)" else empty end) ]
            | if length == 0 then empty else join(" / ") end),
           (if $b.expand_above != null and $b.expand_below != null
-           then "翌営業日の終値が \($b.expand_above) 超か \($b.expand_below) 未満で幅が広がる" else empty end) ]
+           then "翌営業日の終値が \($b.expand_above) 超か \($b.expand_below) 未満で幅が広がる" else empty end),
+          (if $b.break_above != null and $b.break_below != null
+           then "翌営業日の終値が \($b.break_above) 超で上抜け、\($b.break_below) 未満で下抜け" else empty end) ]
       | join("\n")
       end' "$NUMCTX_FILE")"
 fi

@@ -164,9 +164,8 @@ jobs:
               from price leads over price. In-session, `daily` is the prior bar and today's 出来高 is
               `daily.vol_x_20d_intraday` (null → too early, ignore). `na` → ignore. `trend.full_year: false` → do not
               call the high/low 52週.
-            - **`daily.bollinger`**: only confirms, never leads. Lead on `state`; `expand_above` / `expand_below` and
-              `scenarios` only confirm how far the next close must travel to widen the band. Name the state in
-              words (スクイーズ, 拡大, バンドウォーク); the post shows the band's figures, so write none of them.
+            - **`daily.bollinger`**: only confirms, never leads. Lead on `state`; its other fields only confirm the
+              state. Name the state in words (スクイーズ, 拡大, バンドウォーク); the post shows the band's figures, so write none of them.
               `normal` → leave it out. `state: insufficient` → ignore.
             - **`daily.volume_pace`** → ignore.
             - **`sector`** / **`relative`**: separate a name-specific move from the market's; `sector` leads over `premarket`.

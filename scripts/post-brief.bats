@@ -490,18 +490,19 @@ BB_CTX='{"prices":{"latest":{"price":10000}},
                                  {"case":"flat","close":10000,"middle":10000,"upper":10300,"lower":9700,"width_pct":6,"width_chg_pct":-6.5},
                                  {"case":"minus_atr","close":9850,"middle":9992,"upper":10330,"lower":9654,"width_pct":6.77,"width_chg_pct":5.5},
                                  {"case":"lower","close":9679.5,"middle":9984,"upper":10368,"lower":9600,"width_pct":7.69,"width_chg_pct":19.8}],
-                               "expand_above":10210,"expand_below":9790}}}'
+                               "expand_above":10210,"expand_below":9790,
+                               "break_above":10370,"break_below":9630}}}'
 
 # details のうちボリバンの section の本文を返す (無ければ空)。
 bollinger_text() {
   payload_for "/slack/post" | jq -r '.details.blocks[] | .text.text | select(startswith("📊 *ボリバン*"))'
 }
 
-# 状態・現在のバンド・拡大の境目が numctx の値のまま 1 section に載り、終値ごとの幅の変化は載らない
+# 状態・現在のバンド・拡大と抜けの境目が numctx の値のまま 1 section に載り、終値ごとの幅の変化は載らない
 @test "bollinger: state, bands and thresholds render as one details section without scenarios" {
   run_pb_ctx "$BB_CTX"
   [ "$status" -eq 0 ]
-  [ "$(bollinger_text)" = "$(printf '📊 *ボリバン*: スクイーズ（11/27 確定足）\n幅 6.42%%（120日分位 5） / 中心 10000 / 上限 10320.5 / 下限 9679.5\n翌営業日の終値が 10210 超か 9790 未満で幅が広がる')" ]
+  [ "$(bollinger_text)" = "$(printf '📊 *ボリバン*: スクイーズ（11/27 確定足）\n幅 6.42%%（120日分位 5） / 中心 10000 / 上限 10320.5 / 下限 9679.5\n翌営業日の終値が 10210 超か 9790 未満で幅が広がる\n翌営業日の終値が 10370 超で上抜け、9630 未満で下抜け')" ]
   local p; p="$(payload_for "/slack/post")"
   # 本文グループ (新着・強気) の後ろに付く
   [ "$(printf '%s' "$p" | jq -r '.details.blocks | length')" -eq 3 ]

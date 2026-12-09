@@ -6,6 +6,7 @@
 //   - 出力キーは snake_case。
 //   - 丸め: long_chg/short_chg は floor1 (小数第1位切り捨て)。
 
+import { computeBollinger } from "./bollinger";
 import type { ConsensusMention } from "./consensus-mentions";
 import {
 	computeDailyIndicators,
@@ -13,7 +14,12 @@ import {
 	maDevPct,
 	withMovingAverages,
 } from "./indicators";
-import { avgCost, estimateCostLots } from "./margin-cost";
+import {
+	avgCost,
+	type CostLot,
+	estimateCostLots,
+	profitSharePct,
+} from "./margin-cost";
 import {
 	classifyUsSession,
 	type MacroRow,
@@ -21,6 +27,7 @@ import {
 	parseUsIndexes,
 	resolveUsCloseJstDate,
 } from "./premarket";
+import type { VolumePace } from "./volume-pace";
 
 // (x*10|floor)/10。負値も下方向に floor。
 function floor1(x: number): number {
@@ -334,10 +341,12 @@ export interface MarginRow {
 export interface MarginCost {
 	long_cost: number | null;
 	short_cost: number | null;
+	long_lots: CostLot[] | null;
+	short_lots: CostLot[] | null;
 }
 
 /**
- * 信用買い残・売り残の推定平均建値 (円、整数丸め) を返す。marginDesc は信用残 (date 降順)、
+ * 信用買い残・売り残の推定建値ロットと、その平均建値 (円、整数丸め) を返す。marginDesc は信用残 (date 降順)、
  * dailyDesc は日足 (date 降順)。建値の推定は margin-cost.ts の estimateCostLots。
  */
 export function estimateMarginCost(
@@ -358,16 +367,30 @@ export function estimateMarginCost(
 			barsAsc,
 		);
 		const cost = lots ? avgCost(lots) : null;
-		return cost == null ? null : Math.round(cost);
+		return { lots, cost: cost == null ? null : Math.round(cost) };
 	};
+	const long = side((r) => r.long_qty);
+	const short = side((r) => r.short_qty);
 	return {
-		long_cost: side((r) => r.long_qty),
-		short_cost: side((r) => r.short_qty),
+		long_cost: long.cost,
+		short_cost: short.cost,
+		long_lots: long.lots,
+		short_lots: short.lots,
 	};
 }
 
+function profitShare(
+	lots: CostLot[] | null,
+	side: "long" | "short",
+	price: number | null,
+): number | null {
+	if (lots == null || price == null) return null;
+	const pct = profitSharePct(lots, side, price);
+	return pct == null ? null : Math.round(pct);
+}
+
 // jsf は日次の証金残 (jsf-balance.ts の buildJsfBalance)。週次の行が無くても jsf があれば ok で返す。
-// cost を渡すと推定建値と、refPrice (現値) の建値からの乖離率を足す。
+// cost を渡すと推定建値と、refPrice (現値) の建値からの乖離率、refPrice で含み益にある建玉の割合 (%、整数丸め) を足す。
 export function buildMargin(
 	rows: MarginRow[],
 	jsf: Record<string, unknown> | null = null,
@@ -396,8 +419,14 @@ export function buildMargin(
 			? {
 					long_cost: cost.long_cost,
 					long_cost_dev_pct: maDevPct(refPrice, cost.long_cost),
+					long_profit_share_pct: profitShare(cost.long_lots, "long", refPrice),
 					short_cost: cost.short_cost,
 					short_cost_dev_pct: maDevPct(refPrice, cost.short_cost),
+					short_profit_share_pct: profitShare(
+						cost.short_lots,
+						"short",
+						refPrice,
+					),
 				}
 			: {}),
 		...(jsf ? { jsf } : {}),
@@ -525,6 +554,36 @@ export function buildDaily(
 		volume_quality: ind.volume_quality,
 		momentum_state: ind.momentum_state,
 	};
+}
+
+/**
+ * status が ok の daily ブロックに、rows (日足、昇順・降順どちらでも可) から算出したボリンジャーバンドを
+ * `bollinger` として足す。ok 以外のブロックはそのまま返す。state が insufficient なら
+ * `{ state: "insufficient" }` だけを載せる。
+ * buildDaily の短期窓ではバンド幅の分位 (120 本) が埋まらないので、rows には約1年分の日足を渡す。
+ */
+export function withBollinger(
+	block: Record<string, unknown>,
+	rows: DailyRow[],
+): Record<string, unknown> {
+	if (block.status !== "ok") return block;
+	const bb = computeBollinger(rows);
+	return {
+		...block,
+		bollinger: bb.state === "insufficient" ? { state: bb.state } : bb,
+	};
+}
+
+/**
+ * status が ok の daily ブロックに、buildVolumePace の結果を `volume_pace` として足す。
+ * ok 以外のブロックと、pace が null のときはそのまま返す。
+ */
+export function withVolumePace(
+	block: Record<string, unknown>,
+	pace: VolumePace | null,
+): Record<string, unknown> {
+	if (block.status !== "ok" || pace === null) return block;
+	return { ...block, volume_pace: pace };
 }
 
 // --- prices: トレンド素材 + 鮮度 (age>2h で closed) --------------------------
@@ -1254,17 +1313,27 @@ if (import.meta.vitest) {
 			).toEqual(jsf);
 			expect(buildMargin([], jsf)).toEqual({ status: "ok", rows_n: 0, jsf });
 		});
-		it("cost を渡すと推定建値と現値の乖離率を足す", () => {
+		it("cost を渡すと推定建値と現値の乖離率、含み益の建玉割合を足す", () => {
 			const out = buildMargin(
 				[{ date: "2026-06-19", long_qty: 150, short_qty: 40, ratio: 3.75 }],
 				null,
-				{ long_cost: 1000, short_cost: null },
+				{
+					long_cost: 1000,
+					short_cost: null,
+					long_lots: [
+						{ cost: 800, qty: 50 },
+						{ cost: 1100, qty: 100 },
+					],
+					short_lots: null,
+				},
 				900,
 			);
 			expect(out.long_cost).toBe(1000);
 			expect(out.long_cost_dev_pct).toBe(-10);
+			expect(out.long_profit_share_pct).toBe(33);
 			expect(out.short_cost).toBeNull();
 			expect(out.short_cost_dev_pct).toBeNull();
+			expect(out.short_profit_share_pct).toBeNull();
 		});
 	});
 
@@ -1285,7 +1354,15 @@ if (import.meta.vitest) {
 				[bar("2026-01-15", 1300), bar("2026-01-09", 1000)],
 			);
 			// 買い: 100@1000 + 50@1300 → 1100。売り: 増減なしで 40@1000
-			expect(out).toEqual({ long_cost: 1100, short_cost: 1000 });
+			expect(out).toEqual({
+				long_cost: 1100,
+				short_cost: 1000,
+				long_lots: [
+					{ cost: 1000, qty: 100 },
+					{ cost: 1300, qty: 50 },
+				],
+				short_lots: [{ cost: 1000, qty: 40 }],
+			});
 		});
 		it("初回集計日以前の日足が無ければ null", () => {
 			expect(
@@ -1293,7 +1370,12 @@ if (import.meta.vitest) {
 					[{ date: "2026-01-09", long_qty: 100, short_qty: 40 }],
 					[bar("2026-01-15", 1000)],
 				),
-			).toEqual({ long_cost: null, short_cost: null });
+			).toEqual({
+				long_cost: null,
+				short_cost: null,
+				long_lots: null,
+				short_lots: null,
+			});
 		});
 	});
 
@@ -1437,6 +1519,93 @@ if (import.meta.vitest) {
 		it("today 未指定なら鮮度判定しない (後方互換)", () => {
 			const rows = desc(Array.from({ length: 30 }, (_, i) => 10 + i));
 			expect(buildDaily(rows).status).toBe("ok");
+		});
+	});
+
+	describe("withBollinger", () => {
+		const rowsOf = (closes: number[]): DailyRow[] =>
+			closes
+				.map((c, i) => ({
+					date: `d${String(i).padStart(4, "0")}`,
+					high: c + 1,
+					low: c - 1,
+					close: c,
+				}))
+				.reverse();
+		const calm = [
+			...Array.from({ length: 100 }, (_, i) => 100 + 8 * Math.sin(i / 3)),
+			...Array.from({ length: 40 }, (_, i) => (i % 2 === 0 ? 100 : 100.5)),
+		];
+
+		it("ok の daily に computeBollinger の結果をそのまま載せる", () => {
+			const rows = rowsOf(calm);
+			const out = withBollinger({ status: "ok", rows_n: 70 }, rows);
+			expect(out.status).toBe("ok");
+			expect(out.rows_n).toBe(70);
+			expect(out.bollinger).toEqual(computeBollinger(rows));
+			expect((out.bollinger as { state: string }).state).toBe("squeeze");
+		});
+
+		it("state が insufficient なら state だけを載せる", () => {
+			const out = withBollinger(
+				{ status: "ok" },
+				rowsOf(Array.from({ length: 30 }, (_, i) => 100 + i)),
+			);
+			expect(out.bollinger).toEqual({ state: "insufficient" });
+		});
+
+		it("ok 以外の daily には足さない", () => {
+			const stale = {
+				status: "stale",
+				rows_n: 30,
+				latest_date: "2026-06-30",
+			};
+			expect(withBollinger(stale, rowsOf(calm))).toEqual(stale);
+		});
+	});
+
+	describe("withVolumePace", () => {
+		const pace: VolumePace = {
+			status: "ok",
+			avg_volume: 1_000_000,
+			basis_days: 20,
+			basis_from: "2026-10-30",
+			basis_to: "2026-11-30",
+			excluded: [{ date: "2026-11-13", reason: "sq" }],
+			profile: "flat",
+			profile_days: 0,
+			bands: [],
+			current_band: { from: "10:00", to: "11:00" },
+			per_sec_now: 30,
+			pace_x: 1.2,
+			per_sec_today: 36,
+		};
+
+		it("ok の daily に volume_pace をそのまま載せる", () => {
+			const out = withVolumePace({ status: "ok", rows_n: 70 }, pace);
+			expect(out).toEqual({ status: "ok", rows_n: 70, volume_pace: pace });
+		});
+
+		it("insufficient の pace もそのまま載せる", () => {
+			const insufficient: VolumePace = {
+				...pace,
+				status: "insufficient",
+				avg_volume: null,
+				profile: null,
+				per_sec_now: null,
+				pace_x: null,
+				per_sec_today: null,
+			};
+			expect(withVolumePace({ status: "ok" }, insufficient).volume_pace).toBe(
+				insufficient,
+			);
+		});
+
+		it("ok 以外の daily と pace が null のときは足さない", () => {
+			const stale = { status: "stale", rows_n: 30, latest_date: "2026-06-30" };
+			expect(withVolumePace(stale, pace)).toEqual(stale);
+			const ok = { status: "ok", rows_n: 70 };
+			expect(withVolumePace(ok, null)).toEqual(ok);
 		});
 	});
 

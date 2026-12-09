@@ -233,7 +233,7 @@ run_pb_ctx() {
   local f="$BATS_TEST_TMPDIR/brief.json" nf="$BATS_TEST_TMPDIR/numctx.json"
   local forced='{"rows":[]}'
   [[ -n "${FETCH_FORCED_JSON:-}" ]] && forced="$FETCH_FORCED_JSON"
-  write_brief "HEAD" "2026-08-05 t" "a" > "$f"
+  write_brief "HEAD" "2026-08-05 t" "a" | jq "${2:-.}" > "$f"
   printf '%s' "$ctx" > "$nf"
   run env WORKER_URL="http://test.invalid" POST_BRIEF_DRYRUN=1 \
     FETCH_FORCED_JSON="$forced" FETCH_REBALANCE_JSON='{"ok":true,"note":""}' \
@@ -245,7 +245,8 @@ numbers_text() {
   payload_for "/slack/post" | jq -r '.blocks[] | select(.type == "context") | .elements[0].text'
 }
 
-# 現在の行と確定足の行が親の headline の直後の context block に分かれて載る。乖離は符号付き
+# 現在の行と確定足の行が親の headline の直後の context block に分かれて載る。
+# 確定足の行は RSI14・ATR%・出来高倍率だけで、MA5・レンジ位置・ATR 平常比・OBV・CMF は載らない
 @test "numbers: full numctx renders current and confirmed lines in one context block" {
   run_pb_ctx '{"prices":{"latest":{"price":10000}},
                "daily":{"status":"ok","latest_date":"2026-10-26","close":9900,"ma5":9800,"ma25":9700,
@@ -255,16 +256,16 @@ numbers_text() {
   [ "$status" -eq 0 ]
   [ "$(payload_for "/slack/post" | jq -r '.blocks | map(.type) | join(",")')" = "section,context" ]
   [ "$(payload_for "/slack/post" | jq -r '[.details.blocks[] | select(.type == "context")] | length')" -eq 0 ]
-  [ "$(numbers_text)" = "$(printf '📐 *数値*\n現在: 現値 10000\n10/26 確定足: MA5 9800 / MA25 9700（乖離 +2.3%%） / 20日レンジ 9000〜10200（位置 85%%） / RSI14 72 / ATR 2.4%%（平常比 1.31倍） / 出来高 1.9倍 / OBV 上向き / CMF20 0.12')" ]
+  [ "$(numbers_text)" = "$(printf '📐 *数値*\n上値: 20日高値 10200（+2%%）\n現在: 現値 10000\n下値: MA25 9700（-3%%） / 20日安値 9000（-10%%）\n10/26 確定足: RSI14 72 / ATR 2.4%% / 出来高 1.9倍')" ]
 }
 
-# ザラ場中の出来高ペースは現在の行に載せ、確定足の行には出来高を載せない。マイナス乖離はそのまま出す
+# ザラ場中の出来高ペースは現在の行に載せ、確定足の行には出来高を載せない
 @test "numbers: intraday volume pace goes on the current line" {
   run_pb_ctx '{"prices":{"latest":{"price":10000}},
-               "daily":{"status":"ok","latest_date":"2026-10-26","ma25_dev_pct":-3.4,
+               "daily":{"status":"ok","latest_date":"2026-10-26","rsi_14":40,
                         "vol_x_20d":1.9,"vol_x_20d_intraday":0.8}}'
   [ "$status" -eq 0 ]
-  [ "$(numbers_text)" = "$(printf '📐 *数値*\n現在: 現値 10000 / 出来高 当日ペース0.8倍\n10/26 確定足: MA25乖離 -3.4%%')" ]
+  [ "$(numbers_text)" = "$(printf '📐 *数値*\n現在: 現値 10000 / 出来高 当日ペース0.8倍\n10/26 確定足: RSI14 40')" ]
 }
 
 # prices が無ければ現値は daily.close にフォールバックし、null のフィールドは省かれる
@@ -272,10 +273,10 @@ numbers_text() {
   run_pb_ctx '{"daily":{"close":9900,"ma5":null,"ma25":9700,
                         "range_low_20d":null,"range_high_20d":10200,"atr_pct":null}}'
   [ "$status" -eq 0 ]
-  [ "$(numbers_text)" = "$(printf '📐 *数値*\n現在: 現値 9900\n最新 確定足: MA25 9700')" ]
+  [ "$(numbers_text)" = "$(printf '📐 *数値*\n上値: 20日高値 10200（+3%%）\n現在: 現値 9900\n下値: MA25 9700（-2%%）')" ]
 }
 
-# 中期の行 (MA75 / 52週高値・安値 / TOPIX比 20日 / 予想PER) は確定足の行の下に載る
+# MA75・52週高値・安値は上値・下値に、TOPIX比 20日・予想PER は中期の行に載る
 @test "numbers: medium-term line from trend, relative and valuation" {
   run_pb_ctx '{"prices":{"latest":{"price":31440}},
                "trend":{"status":"ok","ma75":33727.47,"ma75_dev_pct":-6.8,"high_52w":41990,"from_high_52w_pct":-25.1,
@@ -283,7 +284,7 @@ numbers_text() {
                "relative":{"status":"ok","returns":[{"days":5,"excess_pct":-10},{"days":20,"excess_pct":-17.8}]},
                "valuation":{"status":"ok","per":30.6}}'
   [ "$status" -eq 0 ]
-  [ "$(numbers_text)" = "$(printf '📐 *数値*\n現在: 現値 31440\n中期: MA75 33727.47（乖離 -6.8%%） / 52週高値 41990（-25.1%%） / 52週安値 18270（+72.1%%） / TOPIX比 20日 -17.8%% / 予想PER 30.6倍')" ]
+  [ "$(numbers_text)" = "$(printf '📐 *数値*\n上値: MA75 33727.47（+7.3%%） / 52週高値 41990（+33.6%%）\n現在: 現値 31440\n下値: 52週安値 18270（-41.9%%）\n中期: TOPIX比 20日 -17.8%% / 予想PER 30.6倍')" ]
 }
 
 # trend が insufficient なら中期の行には TOPIX比と PER だけ残る
@@ -304,29 +305,79 @@ numbers_text() {
   [ "$(numbers_text)" = "$(printf '📐 *数値*\n現在: 現値 10000\n中期: 予想PER 30.6倍\n需給: 信用倍率 3.42倍（11/20 時点）')" ]
 }
 
-# 証金残は信用倍率の後ろに、1 万株以上は万株で、前日比を符号つきで載る
+# 証金は信用倍率の後ろに融資残・貸株残の前日比だけを、1 万株以上は万株で符号つきで載せる
 @test "numbers: supply line appends daily JSF balance after the margin ratio" {
   run_pb_ctx '{"margin":{"status":"ok","latest_date":"2026-11-20","ratio":2.73,
                "jsf":{"date":"2026-11-25","loan_qty":446700,"loan_chg":23100,"lend_qty":100,"lend_chg":-5900}}}'
   [ "$status" -eq 0 ]
-  [ "$(numbers_text)" = "$(printf '📐 *数値*\n需給: 信用倍率 2.73倍（11/20 時点） / 証金 融資残 44.7万株（前日比 +2.3万株）・貸株残 100株（前日比 -5900株）（11/25 時点）')" ]
+  [ "$(numbers_text)" = "$(printf '📐 *数値*\n需給: 信用倍率 2.73倍（11/20 時点） / 証金 前日比 融資残 +2.3万株・貸株残 -5900株（11/25 時点）')" ]
 }
 
-# 節目の行 (確定足の高安終と信用の推定建値・現値比) は現在の行の直後に載る
-@test "numbers: levels line shows the confirmed bar and margin cost basis" {
+# 節目は現値より上を上値、下を下値に分け、現値に近い順に並べて現在の行を挟む
+@test "numbers: levels split into upper and lower ladders around the current line" {
   run_pb_ctx '{"prices":{"latest":{"price":10000}},
                "daily":{"status":"ok","latest_date":"2026-11-26","high":10200,"low":9800,"close":9900},
                "margin":{"status":"ok","latest_date":"2026-11-20","ratio":null,
                          "long_cost":10500,"long_cost_dev_pct":-4.8,"short_cost":9000,"short_cost_dev_pct":11.1}}'
   [ "$status" -eq 0 ]
-  [ "$(numbers_text)" = "$(printf '📐 *数値*\n現在: 現値 10000\n節目: 11/26 高値 10200・安値 9800・終値 9900 / 信用買い推定建値 10500（現値比 -4.8%%） / 信用売り推定建値 9000（現値比 +11.1%%）')" ]
+  [ "$(numbers_text)" = "$(printf '📐 *数値*\n上値: 11/26 高値 10200（+2%%） / 信用買い推定建値 10500（+5%%）\n現在: 現値 10000\n下値: 11/26 安値 9800（-2%%） / 信用売り推定建値 9000（-10%%）')" ]
 }
 
-# 週次の倍率が無くても証金残だけで需給の行が付く
+# 現値と同じ節目は出さず、片側に節目が無ければその行は付かない
+@test "numbers: a level equal to the price is dropped and an empty side adds no line" {
+  run_pb_ctx '{"daily":{"status":"ok","latest_date":"2026-11-26","high":10230,"low":9800,"close":9800}}'
+  [ "$status" -eq 0 ]
+  [ "$(numbers_text)" = "$(printf '📐 *数値*\n上値: 11/26 高値 10230（+4.4%%）\n現在: 現値 9800')" ]
+}
+
+# 現値の 1% 以内に隣り合う節目は「重なり」にまとめ、LLM が選んだ節目に ◎ を付ける
+@test "numbers: nearby levels merge as an overlap and the picked levels get a mark" {
+  local ctx='{"prices":{"latest":{"price":10000}},
+              "daily":{"status":"ok","latest_date":"2026-11-26","high":10200,"low":9700,"ma25":9900,"range_high_20d":10250}}'
+  run_pb_ctx "$ctx" '. + {support: "ma25", resistance: "range_high_20d"}'
+  [ "$status" -eq 0 ]
+  [ "$(numbers_text)" = "$(printf '📐 *数値*\n上値: ◎11/26 高値 10200・20日高値 10250（+2%%・重なり）\n現在: 現値 10000\n下値: ◎MA25 9900（-1%%） / 11/26 安値 9700（-3%%）')" ]
+}
+
+# 現値の反対側にある節目を選んでも ◎ は付かない
+@test "numbers: a pick on the wrong side of the price gets no mark" {
+  run_pb_ctx '{"prices":{"latest":{"price":10000}},"daily":{"status":"ok","latest_date":"2026-11-26","high":10200,"low":9700}}' \
+    '. + {support: "prior_high", resistance: null}'
+  [ "$status" -eq 0 ]
+  [ "$(numbers_text)" = "$(printf '📐 *数値*\n上値: 11/26 高値 10200（+2%%）\n現在: 現値 10000\n下値: 11/26 安値 9700（-3%%）')" ]
+}
+
+LADDER_CTX='{"prices":{"latest":{"price":10000}},
+             "daily":{"status":"ok","latest_date":"2026-11-26","high":10200,"low":9800,"ma25":9500,
+                      "range_high_20d":10500,"range_low_20d":9000},
+             "trend":{"status":"ok","ma75":10800,"high_52w":12000,"low_52w":8000}}'
+
+# 節目は片側で現値に近い 2 つまでに切る
+@test "numbers: each ladder keeps only the two nearest levels" {
+  run_pb_ctx "$LADDER_CTX"
+  [ "$status" -eq 0 ]
+  [ "$(numbers_text)" = "$(printf '📐 *数値*\n上値: 11/26 高値 10200（+2%%） / 20日高値 10500（+5%%）\n現在: 現値 10000\n下値: 11/26 安値 9800（-2%%） / MA25 9500（-5%%）')" ]
+}
+
+# 重なりは 1 つと数え、まとめた後の近い 2 つを残す
+@test "numbers: an overlap counts as one level in the limit" {
+  run_pb_ctx "$(printf '%s' "$LADDER_CTX" | jq -c '.daily.range_high_20d = 10250')"
+  [ "$status" -eq 0 ]
+  numbers_text | grep -qxF "上値: 11/26 高値 10200・20日高値 10250（+2%・重なり） / MA75 10800（+8%）"
+}
+
+# LLM が選んだ節目は 3 つ目以降でも ◎ 付きで残す
+@test "numbers: a picked level beyond the two nearest is kept" {
+  run_pb_ctx "$LADDER_CTX" '. + {support: "low_52w", resistance: "ma75"}'
+  [ "$status" -eq 0 ]
+  [ "$(numbers_text)" = "$(printf '📐 *数値*\n上値: 11/26 高値 10200（+2%%） / 20日高値 10500（+5%%） / ◎MA75 10800（+8%%）\n現在: 現値 10000\n下値: 11/26 安値 9800（-2%%） / MA25 9500（-5%%） / ◎52週安値 8000（-20%%）')" ]
+}
+
+# 週次の倍率が無くても証金の前日比だけで需給の行が付く
 @test "numbers: supply line shows JSF balance alone without a margin ratio" {
   run_pb_ctx '{"margin":{"status":"ok","rows_n":0,"jsf":{"date":"2026-11-25","loan_qty":124600,"loan_chg":0}}}'
   [ "$status" -eq 0 ]
-  [ "$(numbers_text)" = "$(printf '📐 *数値*\n需給: 証金 融資残 12.5万株（前日比 ±0株）（11/25 時点）')" ]
+  [ "$(numbers_text)" = "$(printf '📐 *数値*\n需給: 証金 前日比 融資残 ±0株（11/25 時点）')" ]
 }
 
 # 倍率が null (売り残ゼロなど) や margin が unavailable なら需給の行は付かない
@@ -362,6 +413,52 @@ numbers_text() {
   [ "$(numbers_text)" = "$(printf '📐 *数値*\n現在: 現値 10000')" ]
 }
 
+PACE_CTX='{"prices":{"latest":{"price":10000}},
+           "daily":{"status":"ok","volume_pace":{"status":"ok","current_band":{"from":"09:00","to":"09:15"},
+                    "per_sec_now":1000,"pace_x":null,"per_sec_today":null,"profile":"intraday"}}}'
+
+# 板目安の行は現在の行の直後に、今の時間帯の秒間と 1 分ぶん・5 分ぶんを万株で載せる
+@test "numbers: board guide line follows the current line" {
+  run_pb_ctx "$(printf '%s' "$PACE_CTX" | jq -c '.daily += {latest_date: "2026-11-26", high: 10200, low: 9800}')"
+  [ "$status" -eq 0 ]
+  [ "$(numbers_text)" = "$(printf '📐 *数値*\n上値: 11/26 高値 10200（+2%%）\n現在: 現値 10000\n板目安（09:00-09:15）: 秒間 1000株 — 1分ぶん 6万株・5分ぶん 30万株\n下値: 11/26 安値 9800（-2%%）')" ]
+}
+
+# 1 分ぶん・5 分ぶんは 100 株単位に丸め、1 万株未満は株、以上は万株で書く
+@test "numbers: board guide rounds to 100-share lots in the supply-line unit" {
+  run_pb_ctx "$(printf '%s' "$PACE_CTX" | jq -c '.daily.volume_pace.per_sec_now = 37')"
+  [ "$status" -eq 0 ]
+  numbers_text | grep -qxF "板目安（09:00-09:15）: 秒間 37株 — 1分ぶん 2200株・5分ぶん 1.1万株"
+}
+
+# 当日ペースがあれば当日ペースで割り増した秒間を添え、1 分ぶん・5 分ぶんもそれで求める
+@test "numbers: board guide uses today's pace when present" {
+  run_pb_ctx "$(printf '%s' "$PACE_CTX" | jq -c '.daily.volume_pace += {pace_x: 1.5, per_sec_today: 1500}')"
+  [ "$status" -eq 0 ]
+  numbers_text | grep -qxF "板目安（09:00-09:15）: 秒間 1000株 — 1分ぶん 9万株・5分ぶん 45万株 / 当日ペース 1.5倍なら秒間 1500株"
+}
+
+# profile が flat なら時間帯の偏りを反映していない旨を添える
+@test "numbers: flat profile adds a note to the board guide" {
+  run_pb_ctx "$(printf '%s' "$PACE_CTX" | jq -c '.daily.volume_pace.profile = "flat"')"
+  [ "$status" -eq 0 ]
+  numbers_text | grep -qxF "板目安（09:00-09:15）: 秒間 1000株 — 1分ぶん 6万株・5分ぶん 30万株（時間帯の偏り未反映）"
+}
+
+# insufficient・per_sec_now が null・daily が ok でない・volume_pace が無いときは板目安の行が付かない
+@test "numbers: board guide is omitted without a usable volume pace" {
+  local ctx
+  for ctx in \
+    "$(printf '%s' "$PACE_CTX" | jq -c '.daily.volume_pace = {status: "insufficient", current_band: {from: "09:00", to: "09:15"}, per_sec_now: null, pace_x: null, per_sec_today: null, profile: null}')" \
+    "$(printf '%s' "$PACE_CTX" | jq -c '.daily.volume_pace.per_sec_now = null')" \
+    "$(printf '%s' "$PACE_CTX" | jq -c '.daily.status = "stale"')" \
+    "$(printf '%s' "$PACE_CTX" | jq -c 'del(.daily.volume_pace)')"; do
+    run_pb_ctx "$ctx"
+    [ "$status" -eq 0 ]
+    [ "$(numbers_text)" = "$(printf '📐 *数値*\n現在: 現値 10000')" ]
+  done
+}
+
 # 数値行は brief_body (briefs 保存分) には含めない
 @test "numbers: number lines are not part of brief_body" {
   run_pb_ctx '{"prices":{"latest":{"price":10000}},"daily":{"status":"ok","latest_date":"2026-10-26","rsi_14":72}}'
@@ -379,6 +476,75 @@ numbers_text() {
   local p; p="$(payload_for "/slack/post")"
   printf '%s' "$p" | jq -e '.details.blocks[-1].text.text | test("強制フロー観測")' >/dev/null
   [ "$(printf '%s' "$p" | jq -r '.blocks[-1].type')" = "context" ]
+}
+
+# === bollinger: daily.bollinger から組むボリバンの行 (details に 1 section) =====
+
+BB_CTX='{"prices":{"latest":{"price":10000}},
+         "daily":{"status":"ok","latest_date":"2026-11-27",
+                  "bollinger":{"state":"squeeze","middle":10000,"upper":10320.5,"lower":9679.5,
+                               "width_pct":6.42,"width_pctile":5,"atr":150,
+                               "scenarios":[
+                                 {"case":"upper","close":10320.5,"middle":10016,"upper":10400,"lower":9632,"width_pct":7.67,"width_chg_pct":19.5},
+                                 {"case":"plus_atr","close":10150,"middle":10008,"upper":10350,"lower":9666,"width_pct":6.83,"width_chg_pct":6.4},
+                                 {"case":"flat","close":10000,"middle":10000,"upper":10300,"lower":9700,"width_pct":6,"width_chg_pct":-6.5},
+                                 {"case":"minus_atr","close":9850,"middle":9992,"upper":10330,"lower":9654,"width_pct":6.77,"width_chg_pct":5.5},
+                                 {"case":"lower","close":9679.5,"middle":9984,"upper":10368,"lower":9600,"width_pct":7.69,"width_chg_pct":19.8}],
+                               "expand_above":10210,"expand_below":9790}}}'
+
+# details のうちボリバンの section の本文を返す (無ければ空)。
+bollinger_text() {
+  payload_for "/slack/post" | jq -r '.details.blocks[] | .text.text | select(startswith("📊 *ボリバン*"))'
+}
+
+# 状態・現在のバンド・拡大の境目が numctx の値のまま 1 section に載り、終値ごとの幅の変化は載らない
+@test "bollinger: state, bands and thresholds render as one details section without scenarios" {
+  run_pb_ctx "$BB_CTX"
+  [ "$status" -eq 0 ]
+  [ "$(bollinger_text)" = "$(printf '📊 *ボリバン*: スクイーズ（11/27 確定足）\n幅 6.42%%（120日分位 5） / 中心 10000 / 上限 10320.5 / 下限 9679.5\n翌営業日の終値が 10210 超か 9790 未満で幅が広がる')" ]
+  local p; p="$(payload_for "/slack/post")"
+  # 本文グループ (新着・強気) の後ろに付く
+  [ "$(printf '%s' "$p" | jq -r '.details.blocks | length')" -eq 3 ]
+  printf '%s' "$p" | jq -e '.details.blocks[2].text.text | startswith("📊 *ボリバン*")' >/dev/null
+  printf '%s' "$p" | jq -e '.details.text | test("ボリバン")' >/dev/null
+  # 親の数値行にも brief_body にも載らない
+  [ "$(printf '%s' "$p" | jq -r '[.blocks[] | tostring | select(test("ボリバン"))] | length')" -eq 0 ]
+  [ "$(printf '%s' "$p" | jq -r '.brief_body | test("ボリバン")')" = "false" ]
+}
+
+# 上限沿いのウォークは状態名を日本語で出す
+@test "bollinger: walking_upper renders as an upper band walk" {
+  run_pb_ctx "$(printf '%s' "$BB_CTX" | jq -c '.daily.bollinger.state = "walking_upper"')"
+  [ "$status" -eq 0 ]
+  bollinger_text | head -n1 | grep -qxF "📊 *ボリバン*: 上限沿いのバンドウォーク（11/27 確定足）"
+}
+
+# state が insufficient なら行を出さない
+@test "bollinger: insufficient state adds no section" {
+  run_pb_ctx '{"prices":{"latest":{"price":10000}},
+               "daily":{"status":"ok","latest_date":"2026-11-27","bollinger":{"state":"insufficient"}}}'
+  [ "$status" -eq 0 ]
+  [ -z "$(bollinger_text)" ]
+  [ "$(payload_for "/slack/post" | jq -r '.details.text | test("ボリバン")')" = "false" ]
+}
+
+# daily が ok でなければ bollinger があっても行を出さず、daily が無くても出さない
+@test "bollinger: non-ok or absent daily adds no section" {
+  run_pb_ctx "$(printf '%s' "$BB_CTX" | jq -c '.daily.status = "stale"')"
+  [ "$status" -eq 0 ]
+  [ -z "$(bollinger_text)" ]
+  run_pb_ctx '{"prices":{"latest":{"price":10000}}}'
+  [ "$status" -eq 0 ]
+  [ -z "$(bollinger_text)" ]
+}
+
+# 観測行 (強制フロー) はボリバンの後ろ、details の末尾に付く
+@test "bollinger: observations follow the bollinger section" {
+  FETCH_FORCED_JSON='{"rows":[{"stance":"building","summary":"toss 285A"}]}' run_pb_ctx "$BB_CTX"
+  [ "$status" -eq 0 ]
+  local p; p="$(payload_for "/slack/post")"
+  printf '%s' "$p" | jq -e '.details.blocks[-2].text.text | startswith("📊 *ボリバン*")' >/dev/null
+  printf '%s' "$p" | jq -e '.details.blocks[-1].text.text | test("強制フロー観測")' >/dev/null
 }
 
 # === forced: 強制決済スコアの観測行を本文末尾に貼る (LLM には渡さない) =======

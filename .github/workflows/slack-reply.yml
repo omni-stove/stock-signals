@@ -149,6 +149,10 @@ jobs:
             - **`prices` / `daily` / `margin` / `premarket`** confirm or contradict the fundamental read; never
               let them flip it alone. `us_session: carried_over` → a
               prior close the last JP session already traded on, not a fresh overnight move.
+            - **`daily.bollinger`**: only confirms. Lead on `state`; `expand_above` / `expand_below` and `scenarios`
+              only confirm how far the next close must travel to widen the band. Name the state in words
+              (スクイーズ, 拡大, バンドウォーク) without any of its figures. `state: insufficient` → ignore.
+            - **`daily.volume_pace`** → ignore.
             - **`market_brief`**: backdrop only, never a material of this name. `date` before today → an earlier
               morning's backdrop.
             - **`event_context`**: weigh it before crediting a move to a material. A `先行ピア` item is a peer

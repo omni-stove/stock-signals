@@ -80,9 +80,8 @@ jobs:
 
             Produce the morning **マーケットブリーフ** — a factual digest of last night and today's setup.
             Report what moved, how broadly, and what is on today's
-            calendar. **Never output a verdict**: no regime label (リスクオン/リスクオフ), no 売買可否
-            (拾い場/様子見/守り), no advice verbs. Point at which moves matter most today; leave the conclusion
-            to the reader. Never write a figure (%, price, yield, bp, 億円).
+            calendar. No regime label (リスクオン/リスクオフ). Point at which moves matter most today; leave the
+            conclusion to the reader. Never write a figure (%, price, yield, bp, 億円).
 
             Report only what these inputs show now; never hindsight or a later result.
 
@@ -104,14 +103,16 @@ jobs:
               far and never calls a bottom on its own; `full_window: false` → short history, never call it a
               52-week high. `stale` → demote; `unavailable` → report from `sectors` and `event_context` alone;
               `us_session: carried_over` → not fresh overnight news.
-            - **`us_peers`**: name a peer only when it carries `earnings` or splits from SOX; never list them all.
+            - **`us_peers`**: only confirms the SOX read; name a peer only when it carries `earnings` or splits
+              from SOX; never list them all.
             - **`live_indexes`**: `stale` → demote; pre-open → ignore.
             - **`sectors`**: the watchlist's last confirmed daily bar. `last_date` today → leads on breadth; earlier →
               only confirms. Lead on `avg_change_pct`; `avg_low_pct` / `avg_high_pct` / `avg_close_pos` only
               qualify it (rebounded off a deep low, or faded from a high). `backdrop.tone` is SOX-derived; read it
               only for a sector that tracks SOX.
-            - **`event_context`**: a `特になし` tail → ignore.
-            - **`market_news`**: pick the 1–2 that bear on today's tape.
+            - **`event_context`**: leads the calendar line; a `特になし` tail → ignore.
+            - **`market_news`**: only confirms or explains a move; pick the 1–2 that bear on today's tape; never
+              lead over `premarket` or `sectors`.
             - **`investor_flows`**: report it only on the morning it is new or when the foreigners' streak flips.
             - **`market_short_ratio`**: well above its 5-day average marks heavy hedging and squeeze fuel.
             - **`memory_prices`** / **`tw_monthly_revenue`** / **`seaj_sales`**: only confirm a point on

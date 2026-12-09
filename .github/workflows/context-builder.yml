@@ -129,45 +129,42 @@ jobs:
             detail (model numbers, spec figures, release dates, entity/person names, trademark symbols) and
             collapse variant lists into the one line that carries the call. When in doubt, cut.
 
+            Return structured output and stop.
+
             ## Inputs
 
-            `today` is in JST. Return structured output and stop.
+            `today` is in JST.
+
+            - **`status`**: `"no-update"`, any status you can't read, or unreadable input → return
+              `{status:"no-update"}` and stop. `"ok"` with both item lists empty is a forced regeneration — never
+              return no-update; rebuild the existing body under the current rules.
+            - **`ir_items`** lead. The same filing can arrive from both official IR and TDnet; treat it as one
+              item. A body that runs past its title carries text taken from an earnings filing (決算短信,
+              業績予想の修正, 説明資料). Read its qualitative statements — demand outlook by end market, reasons
+              for a revision, the stance behind the guidance — as material for `earnings`, `earnings_pattern`,
+              and `topics`. Use any figure in it only to see the direction; never copy an amount, percentage,
+              growth rate, or forecast value into any section, write the direction in words instead. The text is
+              cut at a fixed length; do not guess what follows the cut. A body that is only the title means the
+              filing text was unavailable — judge on the title alone and never fill in the filing contents from
+              memory.
+            - **`news_items`** with `source: "ticker"` are noisier — confirm against an IR item or drop. With
+              `source: "market"`, the headline names a product or business this ticker has; treat one only as
+              industry-wide material: write it into `topics` only when its body shows the path to this ticker —
+              its orders, the customers or regions it ships to, or the controlled items matching its products.
+              When the body shows no such path, or the body is null, ignore the item; never infer a path from what
+              you know about the company, and never put it into a structural section.
+            - **`context_body`**: the body to regenerate. Empty → first run; build it from scratch.
+            - **`ticker_meta.note`**: qualifies what a fact means for this name; never overrides an item.
 
             ## Steps
 
-            ### 1. Read the input JSON and branch on `status`
-
-            Let `ticker_meta.note` qualify what a fact means for this name, never override an item.
-
-            - input `status: "no-update"`, or any status you can't read, or unreadable input → return
-              `{status:"no-update"}` and stop.
-
-            Lead on `ir_items`. `news_items` with `source: "ticker"` are noisier — confirm against an IR item or
-            drop. The same filing can arrive from both official IR and TDnet; treat it as one item.
-
-            `news_items` with `source: "market"` are market-wide news whose headline names a product or business
-            this ticker has. Treat one only as industry-wide material: write it into `topics` only when its body
-            shows the path to this ticker — its orders, the customers or regions it ships to, or the controlled items
-            matching its products. When the body shows no such path, or the body is null, ignore the item; never
-            infer a path from what you know about the company, and never put it into a structural section.
-
-            An `ir_items` body that runs past its title carries text taken from an earnings filing (決算短信,
-            業績予想の修正, 説明資料). Read its qualitative statements — demand outlook by end market, reasons for
-            a revision, the stance behind the guidance — as material for `earnings`, `earnings_pattern`, and
-            `topics`. Use any figure in it only to see the direction; never copy an amount, percentage, growth
-            rate, or forecast value into any section, write the direction in words instead. The text is cut at a
-            fixed length; do not guess what follows the cut. A body that is only the title means the filing text
-            was unavailable — judge on the title alone and never fill in the filing contents from memory. Empty `context_body` means first run — build the body from scratch.
-            `status: "ok"` with both item lists empty is a forced regeneration — never return no-update;
-            rebuild the existing body under the current rules.
-
-            ### 2. Read each new item and select what is material to the context
+            ### 1. Read each new item and select what is material to the context
 
             Keep an item only when it shifts the swing call: a management or capital decision, a generation
             move in the product lineup or roadmap, a structural supply/demand turn that outlives a session, or
             earnings/guidance against expectations. Judge each on what the item itself states now, never on a
-            later outcome. Reduce each to its judgment-bearing fact. Never a buy/sell view, the day's tape, or a
-            restatement of something already recorded.
+            later outcome. Reduce each to its judgment-bearing fact. Never the day's tape or a restatement of
+            something already recorded.
 
             A fresh material fact enters `topics` while its near-term effect is live, then leaves once that
             effect is spent and only its lasting consequence remains in a structural section. A securities
@@ -175,7 +172,7 @@ jobs:
             新規) at a firm not marked 信頼度: 低; a target-price revision alone is not material. Never keep a
             standing list of ratings or target prices in any section.
 
-            ### 3. Regenerate the whole set of sections
+            ### 2. Regenerate the whole set of sections
 
             Rebuild every section, not incremental edits, as each output field defines it.
 
@@ -207,7 +204,7 @@ jobs:
                         "properties":{
                           "date":{"type":"string","pattern":"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
                           "summary":{"type":"string","maxLength":50},
-                          "effect":{"type":"string","maxLength":40,"description":"Its effect over the next few weeks."}
+                          "effect":{"type":"string","maxLength":40,"description":"Over the next few weeks."}
                         }}},
                     "earnings_pattern":{"type":"array","maxItems":10,"items":{"type":"string","maxLength":80},"description":"Existing heading 決算の特色・クセ. Structural reaction pattern to earnings for this name: focus metric, how guidance vs results moves the stock, peer linkage. Revise only when fresh ir_items carry an earnings, revision, or guidance item, and only from what those items and the existing body show; otherwise carry it forward verbatim. Leave it empty rather than fill it from memory."},
                     "earnings":{"type":"array","maxItems":10,"items":{"type":"string","maxLength":80},"description":"Existing heading 決算・ガイダンス. Latest own results vs expectations, current guidance, known next-earnings considerations; facts only. Never a recap of topics or peer/macro news."}

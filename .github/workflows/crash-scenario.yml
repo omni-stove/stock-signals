@@ -90,9 +90,8 @@ jobs:
             # crash-scenario — ticker ${{ github.event.client_payload.ticker }}
 
             A **pre-mortem** on this ticker: the stock has broken down six months out — what broke it? Map the
-            downside paths only. Never output a trading call or a position action: no buy/sell, no 指値/損切り,
-            no hedge or defense to take, no advice verbs. Never write a price level, a drop size, or any other
-            figure of your own.
+            downside paths and the signs that show them, and stop there. Never write a price level, a drop size,
+            or any other figure of your own.
 
             Judge only on what these inputs show now; never on hindsight or a later result.
 

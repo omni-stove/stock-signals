@@ -100,7 +100,9 @@ jobs:
               from `sectors` and each name's `sector_role`; the others only confirm. `vix_peak`: building or
               unwinding; `unwind: true` → the fear spike has run its course from a high of 30 or more, a setup
               after which US and Japanese stocks have historically tended to rise; `unwind: false` → never call a
-              bottom or timing. `stale` → demote; `unavailable` → report from `sectors` and `event_context` alone;
+              bottom or timing. `sox_high` only confirms: it sizes last night's SOX move against the drawdown so
+              far and never calls a bottom on its own; `full_window: false` → short history, never call it a
+              52-week high. `stale` → demote; `unavailable` → report from `sectors` and `event_context` alone;
               `us_session: carried_over` → not fresh overnight news.
             - **`us_peers`**: name a peer only when it carries `earnings` or splits from SOX; never list them all.
             - **`live_indexes`**: `stale` → demote; pre-open → ignore.

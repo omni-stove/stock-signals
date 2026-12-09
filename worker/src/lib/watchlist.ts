@@ -121,6 +121,24 @@ export const TICKERS: Ticker[] = [
 		news_url: "https://kabutan.jp/stock/news?code=6976",
 		edinet_code: "E01824",
 	},
+	{
+		code: "4062",
+		name: "イビデン",
+		// AI サーバー向け IC パッケージ基板が主力で、半導体地合い (SOX) と連動しやすく semiconductor に含める。
+		sector: "semiconductor",
+		sector_role: "substrate",
+		aliases: ["イビデン", "IBIDEN", "Ibiden"],
+		keywords: [
+			"ICパッケージ基板",
+			"パッケージ基板",
+			"FC-BGA",
+			"ABF基板",
+			"サブストレート",
+		],
+		ir_url: "https://www.ibiden.co.jp/ir/news/",
+		news_url: "https://kabutan.jp/stock/news?code=4062",
+		edinet_code: "E00775", // 推定: IRBANK の提出書類ページ URL から。EDINET 上で未確認。
+	},
 ];
 
 // ── TICKERS から派生する公開シンボル ──

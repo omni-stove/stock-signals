@@ -44,6 +44,7 @@ on:
           - "6857"  # アドバンテスト
           - "6920"  # レーザーテック
           - "6976"  # 太陽誘電
+          - "4062"  # イビデン
           # GEN:watchlist:end
 
 # 銘柄ごとに同時実行を1本に抑え、走行中に同じ銘柄の新しいブリーフ要求が来たら古いジョブをキャンセルする。
@@ -158,14 +159,13 @@ jobs:
             - **`context_body`**: lead on 直近の重大トピック; the rest is background only. Absent → brief on the tape alone.
             - **`market_phase`** sets the lead tape: `premarket` → `premarket` and the 気配; in-session → the live
               tape; `closed` → the close.
-            - **`prices`**: the live tape. `quote_status: closed` → stale, background only.
+            - **`prices`**: `quote_status: closed` → stale, background only.
             - **`daily`** / **`trend`**: only confirm or contradict the materials; a money-flow reading that diverges
               from price leads over price. In-session, `daily` is the prior bar and today's 出来高 is
               `daily.vol_x_20d_intraday` (null → too early, ignore). `na` → ignore. `trend.full_year: false` → do not
               call the high/low 52週.
-            - **`daily.bollinger`**: only confirms, never leads. Lead on `state`; `expand_above` / `expand_below` and
-              `scenarios` only confirm how far the next close must travel to widen the band. Name the state in
-              words (スクイーズ, 拡大, バンドウォーク); the post shows the band's figures, so write none of them.
+            - **`daily.bollinger`**: only confirms, never leads. Lead on `state`; its other fields only confirm the
+              state. Name the state in words (スクイーズ, 拡大, バンドウォーク); the post shows the band's figures, so write none of them.
               `normal` → leave it out. `state: insufficient` → ignore.
             - **`daily.volume_pace`** → ignore.
             - **`sector`** / **`relative`**: separate a name-specific move from the market's; `sector` leads over `premarket`.
@@ -175,15 +175,15 @@ jobs:
               other exposed fields only confirm; ignore the rest. `us_session: carried_over` → not fresh.
             - **`event_context`**: a driver of the tape, never a material. Never read a `先行ピア`'s price move as
               this name's.
-            - **`event_reactions`**: how the market took a material. `partial: true` → the second session is not in yet.
-            - **`earnings`**: a coming date. `estimated: true` → a rough timing (`…頃の見込み`), never 確定日.
+            - **`event_reactions`**: confirms or contradicts a material's weight. `partial: true` → the second session is not in yet.
+            - **`earnings`**: `estimated: true` → a rough timing (`…頃の見込み`), never 確定日.
             - **`earnings_result`**: lead on `yoy_pct`; `qoq_pct` / `progress_pct` only confirm; say them in words.
               `progress_pct: null` → skip progress. `consensus_mentions` → the direction vs 市場予想.
             - **`revisions`**: lead on one within the holding horizon; older → background only.
-            - **`margin`** / **`short_interest`** / **`forced`**: 需給 facts. An old `positions.calc_date` → weak evidence.
+            - **`margin`** / **`short_interest`** / **`forced`**: only confirm or contradict the materials. An old `positions.calc_date` → weak evidence.
               `margin.jsf` is the daily 証金残, a small part of 信用残: lead on its change since `margin.latest_date`
               for the direction; never read it as the size of 信用残 or as a 信用倍率.
-            - **`supply`**: a 需給 fact. A lock-up term only when the filing confirms it; `ratio_pct: null` → no
+            - **`supply`**: only confirms or contradicts the materials. A lock-up term only when the filing confirms it; `ratio_pct: null` → no
               direction; older than a few weeks → background only.
             - **`valuation`**: how much good news the price carries, never 割安/割高 alone.
             - **`market_brief`** / **`ticker_note`**: background only, never a material of this name. `market_brief.date`
@@ -234,7 +234,7 @@ jobs:
             - `materials` (exact format, verbatim): `YYYY-MM-DD <what happened>`, newest first, themes merged, no analysis.
             - `technical`: whether trend and money flow confirm or diverge from the materials. Empty when `daily` is absent.
             - `bull` / `bear`: the strongest points, fresh materials first, each with its path into price.
-            - `lean`: `direction` = the side the case nets out to; `basis` = the deciding point, no figures.
+            - `lean`: `basis` = the deciding point, no figures.
             - `watch`: the next verifiable fact that would change the picture, date first when known.
             - `day`: `direction` = the side the session's 需給 nets out to; `basis` = the deciding 需給 point;
               `points` = where selling or buying is likely to show up — 寄り, 上値, 下値, 引け — one each, only

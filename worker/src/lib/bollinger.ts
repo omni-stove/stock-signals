@@ -64,6 +64,10 @@ export interface BollingerBands {
 	expand_above: number | null;
 	/** 翌営業日の終値がこれを下回るとバンド幅が現在より広がる。 */
 	expand_below: number | null;
+	/** 翌営業日の終値がこれを上回ると、その終値を含めた翌日の上限を上抜ける。 */
+	break_above: number | null;
+	/** 翌営業日の終値がこれを下回ると、その終値を含めた翌日の下限を下抜ける。 */
+	break_below: number | null;
 }
 
 interface Band {
@@ -187,6 +191,17 @@ function expandThresholds(
 	};
 }
 
+// 翌日の終値 X は翌日の中心と σ も動かすので、今日の上限・下限は境目にならない。
+// 直近 19 本の平均 μ・母標準偏差 s で X - m' = ±Kσ' を解くと X = μ ± K·√(20 / (20 - 1 - K²))·s。
+function breakThresholds(closes: number[]): { above: number; below: number } {
+	const rest = closes.slice(-(PERIOD - 1));
+	const n = rest.length;
+	const mu = rest.reduce((a, b) => a + b, 0) / n;
+	const s = Math.sqrt(rest.reduce((a, c) => a + (c - mu) ** 2, 0) / n);
+	const half = K * Math.sqrt(PERIOD / (PERIOD - 1 - K * K)) * s;
+	return { above: round2(mu + half), below: round2(mu - half) };
+}
+
 /**
  * 日足 (昇順・降順どちらでも可) からボリンジャーバンドの現状と翌営業日のシナリオを算出する。
  * 終値が null の行は除いて数える。終値が 20 本未満なら値はすべて null・シナリオは空・state は insufficient。
@@ -210,6 +225,8 @@ export function computeBollinger(rows: DailyRow[]): BollingerBands {
 			scenarios: [],
 			expand_above: null,
 			expand_below: null,
+			break_above: null,
+			break_below: null,
 		};
 	}
 
@@ -247,6 +264,7 @@ export function computeBollinger(rows: DailyRow[]): BollingerBands {
 	scenarios.push(scenario("lower", cur.lower));
 
 	const th = expandThresholds(closes, cur);
+	const br = breakThresholds(closes);
 
 	return {
 		state: classify(bands, closes),
@@ -261,6 +279,8 @@ export function computeBollinger(rows: DailyRow[]): BollingerBands {
 		scenarios,
 		expand_above: th.above,
 		expand_below: th.below,
+		break_above: br.above,
+		break_below: br.below,
 	};
 }
 
@@ -288,6 +308,7 @@ if (import.meta.vitest) {
 			expect(out.state).toBe("insufficient");
 			expect(out.upper).toBeNull();
 			expect(out.scenarios).toEqual([]);
+			expect(out.break_above).toBeNull();
 		});
 
 		it("バンドは出せても幅の履歴が 20 本に満たなければ state は insufficient", () => {
@@ -382,6 +403,22 @@ if (import.meta.vitest) {
 			expect(bandOf([...rest, (above + below) / 2]).width_pct).toBeLessThan(
 				cur,
 			);
+		});
+
+		it("抜けの境目ちょうどの終値は翌日の上限・下限に一致し、その外側で抜ける", () => {
+			const closes = calmAfterSwing().map((c) => c * 500);
+			const out = computeBollinger(series(closes));
+			const above = out.break_above as number;
+			const below = out.break_below as number;
+			const rest = closes.slice(-19);
+			expect(bandOf([...rest, above]).upper).toBeCloseTo(above, 1);
+			expect(bandOf([...rest, below]).lower).toBeCloseTo(below, 1);
+			expect(above).toBeGreaterThan(out.upper as number);
+			expect(below).toBeLessThan(out.lower as number);
+			expect(above + 1).toBeGreaterThan(bandOf([...rest, above + 1]).upper);
+			expect(above - 1).toBeLessThan(bandOf([...rest, above - 1]).upper);
+			expect(below - 1).toBeLessThan(bandOf([...rest, below - 1]).lower);
+			expect(below + 1).toBeGreaterThan(bandOf([...rest, below + 1]).lower);
 		});
 
 		it("境目の一方は翌日に窓から抜ける最古の終値になる", () => {

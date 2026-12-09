@@ -554,6 +554,63 @@ export function buildVixPeak(
 	};
 }
 
+// ── SOX の 52 週高値 (/market-context 用) ───────────────────────────────────
+// premarket_backdrop の直近 SOX_HIGH_WINDOW_DAYS 日分の us_indexes_json から SOX の高値を取り、現値の高値からの
+// 乖離 (%) を出す。SOXL などレバレッジ ETF の価格は分割と減価で水準が変わるため、指数の高値からの距離で測る。
+// 保存が窓に満たないときは full_window=false で、since (保存の最古日) 以降の高値になる。現値が無ければ null。
+export const SOX_HIGH_WINDOW_DAYS = 365;
+// 窓の起点から一週間以内の行があれば窓を満たすとみなす: 取得は営業日の朝だけで、休場で起点ちょうどの行は無い。
+const SOX_FULL_WINDOW_SLACK_DAYS = 7;
+
+export type SoxHistoryRow = {
+	fetched_at: string;
+	us_indexes_json: string | null;
+};
+
+type SoxHigh = {
+	window_days: number;
+	full_window: boolean;
+	since: string;
+	high: number;
+	from_high_pct: number;
+};
+
+function soxPrice(json: string | null): number | null {
+	const quotes = parseUsIndexes(json);
+	if (!Array.isArray(quotes)) return null;
+	const p = (quotes as IndexQuote[]).find((q) => q?.key === "sox")?.price;
+	return typeof p === "number" && p > 0 ? p : null;
+}
+
+export function buildSoxHigh(
+	history: SoxHistoryRow[],
+	latestJson: string | null | undefined,
+	epochNow: number,
+): SoxHigh | null {
+	const current = soxPrice(latestJson ?? null);
+	if (current == null) return null;
+	const priced = history.flatMap((r) => {
+		const p = soxPrice(r.us_indexes_json);
+		return p == null ? [] : [{ at: r.fetched_at, price: p }];
+	});
+	const oldest = priced.reduce<string | null>(
+		(a, r) => (a == null || r.at < a ? r.at : a),
+		null,
+	);
+	const high = Math.max(current, ...priced.map((r) => r.price));
+	const fullFrom =
+		epochNow - (SOX_HIGH_WINDOW_DAYS - SOX_FULL_WINDOW_SLACK_DAYS) * 86400_000;
+	return {
+		window_days: SOX_HIGH_WINDOW_DAYS,
+		full_window: oldest != null && Date.parse(oldest) <= fullFrom,
+		since: new Date((oldest ? Date.parse(oldest) : epochNow) + 9 * 3600_000)
+			.toISOString()
+			.slice(0, 10),
+		high,
+		from_high_pct: Math.round((current / high - 1) * 1000) / 10,
+	};
+}
+
 // ── 海外ピアの前夜の騰落 (/market-context 用) ───────────────────────────────
 // market-brief だけが読む。銘柄ブリーフには渡さない (市場全体の材料は market-brief 経由)。
 // 米国セッションの終値日 (SOX と同じ JST 暦日) と揃わない銘柄は落とし、決算日に当たる銘柄にだけ
@@ -820,6 +877,58 @@ if (import.meta.vitest) {
 		it("現値が無ければ null", () => {
 			expect(buildVixPeak([30], null)).toBeNull();
 			expect(buildVixPeak([30], undefined)).toBeNull();
+		});
+	});
+	describe("buildSoxHigh", () => {
+		const now = Date.parse("2026-12-09T00:00:00Z");
+		const row = (at: string, price: number | null) => ({
+			fetched_at: at,
+			us_indexes_json: JSON.stringify([{ key: "sox", price }]),
+		});
+		const latest = JSON.stringify([{ key: "sox", price: 4500 }]);
+		it("履歴の高値と現値の乖離を出す", () => {
+			expect(
+				buildSoxHigh(
+					[
+						row("2025-12-10T23:35:00Z", 5000),
+						row("2026-06-01T23:35:00Z", 6000),
+					],
+					latest,
+					now,
+				),
+			).toEqual({
+				window_days: SOX_HIGH_WINDOW_DAYS,
+				full_window: true,
+				since: "2025-12-11",
+				high: 6000,
+				from_high_pct: -25,
+			});
+		});
+		it("保存が窓に満たなければ full_window=false で最古日 (JST) を since に出す", () => {
+			const r = buildSoxHigh([row("2026-06-18T23:35:00Z", 5000)], latest, now);
+			expect(r?.full_window).toBe(false);
+			expect(r?.since).toBe("2026-06-19");
+		});
+		it("SOX の価格が無い行・壊れた JSON は飛ばし、現値が高値なら乖離 0", () => {
+			expect(
+				buildSoxHigh(
+					[
+						row("2026-06-18T23:35:00Z", null),
+						{ fetched_at: "2026-06-19T23:35:00Z", us_indexes_json: "{" },
+						row("2026-07-01T23:35:00Z", 4000),
+					],
+					latest,
+					now,
+				),
+			).toMatchObject({ high: 4500, from_high_pct: 0, since: "2026-07-02" });
+		});
+		it("現値が無ければ null", () => {
+			expect(
+				buildSoxHigh([row("2026-07-01T23:35:00Z", 4000)], null, now),
+			).toBeNull();
+			expect(
+				buildSoxHigh([], JSON.stringify([{ key: "sox", price: null }]), now),
+			).toBeNull();
 		});
 	});
 	describe("nikkeiFuturesGap", () => {

@@ -117,10 +117,8 @@ jobs:
             A user replied in-thread to an earlier analysis of this ticker. Answer their question with research
             and facts. When the question is about where the name is headed, or asks "should I", give a lean:
             Bull or Bear over a swing horizon of several days to about three weeks — or over the session when the
-            question is about today or a day trade — with the fact that decides it and what would flip it. **Never output a trading action**: do not tell the user to buy, sell, 利確,
-            損切り, hedge, or size a position, and name no 指値 or 損切り level; after the lean, say the action is
-            theirs. Quote a figure only as the inputs state it; never compute or
-            estimate one.
+            question is about today or a day trade — with the fact that decides it and what would flip it; leave
+            what to do to the user. Quote a figure only as the inputs state it; never compute or estimate one.
 
             Answer only on what these inputs show now; never on hindsight or a later result.
 
@@ -134,8 +132,7 @@ jobs:
               ones are the original analysis and any back-and-forth. Empty → ask in one line what they want to
               know, and stop.
             - **`kind`**: `crash-scenario` → the thread is a crash pre-mortem; any other value → a 材料ブリーフ.
-            - **`positions`** / **`profile`**: the user's own; `status: none` → none. Never turn `max_position_pct`
-              into a size, a quantity, or an add/trim.
+            - **`positions`** / **`profile`**: the user's own; they only frame the answer. `max_position_pct` → ignore.
 
             **Numeric context** — an absent block means no data, or data too stale or thin to read; do not fill
             it in:
@@ -149,9 +146,8 @@ jobs:
             - **`prices` / `daily` / `margin` / `premarket`** confirm or contradict the fundamental read; never
               let them flip it alone. `us_session: carried_over` → a
               prior close the last JP session already traded on, not a fresh overnight move.
-            - **`daily.bollinger`**: only confirms. Lead on `state`; `expand_above` / `expand_below` and `scenarios`
-              only confirm how far the next close must travel to widen the band. Name the state in words
-              (スクイーズ, 拡大, バンドウォーク) without any of its figures. `state: insufficient` → ignore.
+            - **`daily.bollinger`**: only confirms. Lead on `state`; its other fields only confirm the state. Name the
+              state in words (スクイーズ, 拡大, バンドウォーク) without any of its figures. `state: insufficient` → ignore.
             - **`daily.volume_pace`** → ignore.
             - **`market_brief`**: backdrop only, never a material of this name. `date` before today → an earlier
               morning's backdrop.
@@ -162,7 +158,7 @@ jobs:
             - **`earnings_result`**: lead on `yoy_pct`; `qoq_pct` / `progress_pct` only confirm (`progress_pct` null
               → do not speak of progress); `actual` / `year_ago` only show a 赤字・黒字 turn. Answer in words,
               without figures — grew or shrank, ahead of or behind pace. Never call it beat/miss unless the inputs state it.
-            - **`forced`**: a 需給 fact; take `summary` as given.
+            - **`forced`**: confirms or contradicts the 需給 read; take `summary` as given.
             - **`trend` / `relative` / `event_reactions` / `revisions` / `valuation` / `short_interest` / `sector` /
               `supply`** answer questions on positioning and flows. Never call `valuation` 割安/割高 on the number
               alone; an old `short_interest` `calc_date` is weak evidence; `supply.lockup_*` are rough dates from

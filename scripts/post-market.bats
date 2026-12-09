@@ -165,6 +165,18 @@ run_pm_ctx() {
   grep -qF 'VIX 32.4（30日高値）' <<<"$(payload | jq -r '.blocks[1].elements[0].text')"
 }
 
+@test "numbers: SOX carries its distance from the 52-week high, or from the high since storage began" {
+  run_pm_ctx '{"premarket":{"status":"ok","date":"2026-11-13","sox_change_pct":-2.1,
+    "sox_high":{"window_days":365,"full_window":true,"since":"2025-11-14","high":6000,"from_high_pct":-35}}}'
+  [ "$status" -eq 0 ]
+  grep -qF 'SOX -2.1%（52週高値 6000から-35%）' <<<"$(payload | jq -r '.blocks[1].elements[0].text')"
+
+  run_pm_ctx '{"premarket":{"status":"ok","date":"2026-11-13","sox_change_pct":1.5,
+    "sox_high":{"window_days":365,"full_window":false,"since":"2026-06-19","high":6000,"from_high_pct":0}}}'
+  [ "$status" -eq 0 ]
+  grep -qF 'SOX +1.5%（2026-06-19以降の高値）' <<<"$(payload | jq -r '.blocks[1].elements[0].text')"
+}
+
 @test "numbers: carried-over and stale premarket are tagged next to the date" {
   run_pm_ctx '{"premarket":{"status":"stale","date":"2026-11-12","us_session":"carried_over","sox_change_pct":1}}'
   [ "$status" -eq 0 ]

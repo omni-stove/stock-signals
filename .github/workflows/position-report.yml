@@ -106,8 +106,8 @@ jobs:
             # position-report — one user's position fact report
 
             Return the **facts that bear on each of one user's positions** — the fresh materials and standing
-            risks a holder of this name should know tonight. **Never output an action or a verdict**:
-            no 利確/損切り/増し玉/継続, no urgency grade, no "should". Never write a figure (price, %, count).
+            risks a holder of this name should know tonight. Report facts only and leave what to do to the
+            holder; no urgency grade. Never write a figure (price, %, count).
 
             Report on what you can see now — the brief, the context, the position row — never hindsight, and
             never a market view the inputs do not carry.

@@ -7,6 +7,7 @@
 //     investor_flows, market_short_ratio, memory_prices, tw_monthly_revenue, seaj_sales }
 //
 // premarket は judge-context と違い us_indexes / date と vix_peak (直近 30 日の VIX 高値と現値の乖離)、
+// sox_high (52 週の SOX 高値と現値の乖離)、
 // nikkei_futures_gap_pct (日経先物の日経平均終値に対する乖離) も載せる
 // (市場全体のマーケットブリーフに使うため)。
 // us_peers は海外ピア個別株の前夜の騰落 (決算日に当たる銘柄は終値に反映済みか付き)。
@@ -24,11 +25,13 @@ import { buildMemoryPricesBlock, readMemoryPrices } from "../lib/memory-prices";
 import { macroRowsFor } from "../lib/peer-earnings";
 import {
 	buildPremarketBlock,
+	buildSoxHigh,
 	buildUsPeersBlock,
 	buildVixPeak,
 	PREMARKET_COLUMNS,
 	parseUsIndexes,
 	readNikkeiCloses,
+	SOX_HIGH_WINDOW_DAYS,
 	VIX_PEAK_WINDOW_DAYS,
 } from "../lib/premarket";
 import {
@@ -163,6 +166,22 @@ marketContext.get("/market-context", async (c: Context<{ Bindings: Env }>) => {
 		pmRow?.vix_price,
 	);
 
+	// sox_high: 直近 SOX_HIGH_WINDOW_DAYS 日の premarket 行の SOX から高値と現値の乖離を出す。
+	const soxHistory = await db(env.DB)
+		.select({
+			fetched_at: premarketBackdrop.fetchedAt,
+			us_indexes_json: premarketBackdrop.usIndexesJson,
+		})
+		.from(premarketBackdrop)
+		.where(
+			gte(
+				premarketBackdrop.fetchedAt,
+				new Date(epochNow - SOX_HIGH_WINDOW_DAYS * 86400_000).toISOString(),
+			),
+		)
+		.all();
+	const soxHigh = buildSoxHigh(soxHistory, pmRow?.us_indexes_json, epochNow);
+
 	// market_news 最新 8 件 (半導体/AI/金利/米国市場/政策のテーマ見出し)。地合いの tilt を肉付けする材料。
 	// 本文ではなく見出し + topic + 日時だけ渡す (premarket が主、これは補強)。
 	const newsRows = await db(env.DB)
@@ -198,7 +217,7 @@ marketContext.get("/market-context", async (c: Context<{ Bindings: Env }>) => {
 		premarket:
 			premarketBlock.status === "unavailable"
 				? premarketBlock
-				: { ...premarketBlock, vix_peak: vixPeak },
+				: { ...premarketBlock, vix_peak: vixPeak, sox_high: soxHigh },
 		us_peers: buildUsPeersBlock(
 			pmRow?.us_peers_json,
 			pmRow?.fetched_at,

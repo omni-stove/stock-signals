@@ -70,6 +70,10 @@ jobs:
           # (Slack ユーザーの自由入力が Worker 経由で透過してくるためインジェクション対策)。
           TICKER: ${{ github.event.client_payload.ticker }}
 
+      # LLM には llm-context.sh で除外済みの llmctx.json を渡す。
+      - name: Build LLM context
+        run: bash scripts/llm-context.sh "$RUNNER_TEMP/numctx.json" "$RUNNER_TEMP/llmctx.json"
+
       # スレッド文脈 (会話履歴 + 返信先) を Worker /thread-context が 1 call で返す。
       # conversations.replies の取得・整形・ok:false フォールバック・payload text の末尾追加は
       # すべて Worker 側 (決定論的) で行い、skill には curl を叩かせず Read させるだけにする
@@ -148,7 +152,6 @@ jobs:
               prior close the last JP session already traded on, not a fresh overnight move.
             - **`daily.bollinger`**: only confirms. Lead on `state`; its other fields only confirm the state. Name the
               state in words (スクイーズ, 拡大, バンドウォーク) without any of its figures. `state: insufficient` → ignore.
-            - **`daily.volume_pace`** → ignore.
             - **`market_brief`**: backdrop only, never a material of this name. `date` before today → an earlier
               morning's backdrop.
             - **`event_context`**: weigh it before crediting a move to a material. A `先行ピア` item is a peer
@@ -189,7 +192,7 @@ jobs:
 
             ## 数値コンテキスト
 
-            @${{ runner.temp }}/numctx.json
+            @${{ runner.temp }}/llmctx.json
           # LLM に curl/sh を叩かせない: 投稿は次ステップが行うので Bash/Write は渡さず
           # Read のみ許可。
           # --json-schema で出力の形を縛る。reply = 同スレッドへ貼る返信本文 (日本語)。

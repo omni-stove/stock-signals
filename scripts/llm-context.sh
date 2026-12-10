@@ -20,7 +20,7 @@ OUT="${2:?usage: llm-context.sh <in-json> <out-json>}"
 # relative.latest_date は TOPIX の遅れで daily より古くなり、premarket.us10y_date は債券市場の休場や
 # CSV の公開遅れで us_session が fresh のまま古くなるので、どちらも残す。
 # 逆日歩の一覧に載らない銘柄の lending は値が全部 null で、比率 0 の保有者は残高が無い。holders_n は
-# 比率 0 の保有者も数えるので、絞った holders と食い違わないよう落とす。
+# 上位 5 件を超える保有者も数えるので残し、落とした比率 0 の行の数だけ引く。
 EXCLUDE='del(
   .daily.volume_pace,
   .daily.rows_n,
@@ -36,7 +36,11 @@ EXCLUDE='del(
 )
 | if .short_interest.lending.listed == false then del(.short_interest.lending) else . end
 | if .short_interest.positions.holders != null
-  then .short_interest.positions |= (.holders |= map(select(.ratio_pct != 0)) | del(.holders_n)) else . end
+  then .short_interest.positions |= (
+    ([.holders[] | select(.ratio_pct == 0)] | length) as $zero
+    | (if .holders_n != null then .holders_n -= $zero else . end)
+    | .holders |= map(select(.ratio_pct != 0))
+  ) else . end
 | if .short_interest == {} then del(.short_interest) else . end'
 
 # 失敗時に途中まで書いた出力を LLM に渡さないよう、一時ファイルを経てから置き換える。

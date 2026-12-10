@@ -54,7 +54,30 @@ JSON
 JSON
   run bash "$SCRIPT" "$IN" "$OUT"
   [ "$status" -eq 0 ]
-  [ "$(jq -c .short_interest "$OUT")" = '{"positions":{"status":"ok","total_ratio_pct":0.9,"holders":[{"holder":"A","ratio_pct":0.9,"calc_date":"2026-12-07"}]}}' ]
+  [ "$(jq -c .short_interest "$OUT")" = '{"positions":{"status":"ok","holders_n":1,"total_ratio_pct":0.9,"holders":[{"holder":"A","ratio_pct":0.9,"calc_date":"2026-12-07"}]}}' ]
+}
+
+@test "short_interest: holders_n counts only holders with a position when zero rows are cut" {
+  cat > "$IN" <<'JSON'
+{"short_interest":{"positions":{"status":"ok","holders_n":7,
+  "holders":[{"holder":"A","ratio_pct":0.9},{"holder":"B","ratio_pct":0.8},
+             {"holder":"C","ratio_pct":0.7},{"holder":"D","ratio_pct":0.6},
+             {"holder":"E","ratio_pct":0}]}}}
+JSON
+  run bash "$SCRIPT" "$IN" "$OUT"
+  [ "$status" -eq 0 ]
+  [ "$(jq '.short_interest.positions.holders_n' "$OUT")" = 4 ]
+  [ "$(jq '.short_interest.positions.holders | length' "$OUT")" = 4 ]
+}
+
+@test "short_interest: holders_n is kept when no zero rows are cut" {
+  cat > "$IN" <<'JSON'
+{"short_interest":{"positions":{"status":"ok","holders_n":8,
+  "holders":[{"holder":"A","ratio_pct":0.9},{"holder":"B","ratio_pct":0.8}]}}}
+JSON
+  run bash "$SCRIPT" "$IN" "$OUT"
+  [ "$status" -eq 0 ]
+  [ "$(jq '.short_interest.positions.holders_n' "$OUT")" = 8 ]
 }
 
 @test "short_interest: keeps listed lending, drops the block when nothing is left" {

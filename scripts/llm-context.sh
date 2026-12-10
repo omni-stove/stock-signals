@@ -17,7 +17,8 @@ OUT="${2:?usage: llm-context.sh <in-json> <out-json>}"
 # 除外リスト。ticker-brief・crash-scenario・slack-reply のどれか 1 つでも読むフィールドは入れない。
 # daily.volume_pace は post-brief.sh の板目安だけが使う。日経先物の値段は比べる基準が無く読めない。
 # 鮮度の時刻は status・quote_status・us_session に判定済みで、trend の日付と終値は daily と同じ。
-# relative.latest_date は TOPIX の遅れで daily より古くなるので残す。
+# relative.latest_date は TOPIX の遅れで daily より古くなり、premarket.us10y_date は債券市場の休場や
+# CSV の公開遅れで us_session が fresh のまま古くなるので、どちらも残す。
 # 逆日歩の一覧に載らない銘柄の lending は値が全部 null で、比率 0 の保有者は残高が無い。holders_n は
 # 比率 0 の保有者も数えるので、絞った holders と食い違わないよう落とす。
 EXCLUDE='del(
@@ -28,7 +29,6 @@ EXCLUDE='del(
   .premarket.nikkei_contract,
   .premarket.age_hours,
   .premarket.us_close_jst_date,
-  .premarket.us10y_date,
   .prices.age_hours,
   .prices.latest.slot,
   .trend.close,

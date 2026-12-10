@@ -39,8 +39,8 @@ JSON
   [ "$(jq '.margin | has("rows_n")' "$OUT")" = false ]
   expected="$(jq -S 'del(.daily.volume_pace, .daily.rows_n, .margin.rows_n,
     .premarket.age_hours, .premarket.us_close_jst_date, .premarket.nikkei_futures_price,
-    .premarket.nikkei_contract, .premarket.us10y_date, .prices.age_hours, .prices.latest.slot,
-    .trend.latest_date, .trend.close, .relative.latest_date)' "$IN")"
+    .premarket.nikkei_contract, .prices.age_hours, .prices.latest.slot,
+    .trend.latest_date, .trend.close)' "$IN")"
   [ "$(jq -S . "$OUT")" = "$expected" ]
 }
 

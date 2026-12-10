@@ -74,6 +74,10 @@ jobs:
           # payload 由来の ticker は run へ生展開せず env 経由で渡す。
           TICKER: ${{ github.event.client_payload.ticker }}
 
+      # LLM には llm-context.sh で除外済みの llmctx.json を渡す。
+      - name: Build LLM context
+        run: bash scripts/llm-context.sh "$RUNNER_TEMP/numctx.json" "$RUNNER_TEMP/llmctx.json"
+
       # プリモーテムのルールは prompt にベタ書きする (skill ファイルは持たない)。実行時に変わる数値
       # コンテキストだけを @ でファイルから取り込む (外部由来 JSON を ${{ }} で prompt に生展開せず
       # YAML 破壊・prompt インジェクションを防ぐ)。ticker は Validate 済みなので prose に展開してよい。
@@ -122,7 +126,6 @@ jobs:
               `daily.bollinger` only confirms it: lead on `state`; `expand_below`, `break_below` and the downside
               `scenarios` only confirm the state; its other fields → ignore. Name the state in words (スクイーズ,
               拡大, バンドウォーク) without any of its figures. `state: insufficient` → ignore.
-              `daily.volume_pace` → ignore.
             - **Medium-term fragility** — how much gain holders could give back and how much good news the price
               carries: `trend`, `relative`, `valuation` against its range and peers, a good-news disclosure in
               `event_reactions` that sold off (exhausted buyers), a `down` revision or a forecast left unchanged
@@ -163,6 +166,10 @@ jobs:
               きっかけ line and a 先行サイン line, each after a newline.
             - Exact format, verbatim: exactly one 総括 block, placed last, whose first line is `総括` alone; its
               body starts on the second line.
+
+            ## 数値コンテキスト
+
+            @${{ runner.temp }}/llmctx.json
           # LLM に curl/sh を叩かせない: 投稿は次ステップが行うので Bash/Write は渡さず
           # Read のみ許可。
           # --json-schema で出力の形を縛る。blocks = scenario + 総括 の Slack section 配列 (各ブロックの中身は prompt の

@@ -27,7 +27,7 @@
 #   $3 = rebalance-file  (任意。前段ステップが /index-rebalance を並行取得して書いた JSON のパス。
 #                         LLM には渡さない観測事実なので numctx とは別ファイルで運ぶ。
 #                         未指定/不在/空/窓外 (note 空) なら何も貼らない)
-#   $4 = numctx-file     (任意。LLM に渡したのと同じ /judge-context JSON のパス。数値行に
+#   $4 = numctx-file     (任意。/judge-context JSON (全量) のパス。数値行に
 #                         使う。未指定/不在ならスキップ)
 # 環境変数: WORKER_URL (必須), SYNC_TOKEN (任意)。
 #

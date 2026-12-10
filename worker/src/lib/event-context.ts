@@ -433,6 +433,8 @@ function collectMacro(
 				: today;
 		const upperBound = isPeer || isJpPeer ? addDays(today, PEER_LEAD) : horizon;
 		if (eff < lowerBound || eff > upperBound) continue;
+		// 米国イベントは効く日の朝には結果が出ていて premarket に織り込まれる。残すと発表前と読まれる。
+		if (!isPeer && !isJpPeer && r.date < today) continue;
 		const when = daysUntil === 0 ? "本日" : `${daysUntil}日後`;
 		if (isJpPeer) {
 			// 国内ピア: 引け後発表 → 翌営業日 (eff) には結果が既出。市場フェーズで時制は変わらない。
@@ -619,11 +621,8 @@ if (import.meta.vitest) {
 				jst_effect_date: "2026-07-30",
 			},
 		];
-		it("FOMC は jst_effect_date 当日 (07-30) に本日表示", () => {
-			const out = buildEventContext("2026-07-30", fomc);
-			expect(out).toContain("FOMC 政策金利発表 (7月会合)");
-			expect(out).toContain("本日");
-			expect(out).toContain("[high]");
+		it("FOMC は発表後の jst_effect_date 当日 (07-30) には出さない", () => {
+			expect(buildEventContext("2026-07-30", fomc)).not.toContain("FOMC");
 		});
 		it("FOMC は1日前 (07-29) でも拾う", () => {
 			expect(buildEventContext("2026-07-29", fomc)).toContain(
@@ -938,7 +937,7 @@ if (import.meta.vitest) {
 
 	describe("海外SOX系ピア決算 (続き)", () => {
 		it("FOMC とピアが同時近接でも別枠で出る", () => {
-			const out = buildEventContext("2026-07-30", [
+			const out = buildEventContext("2026-07-29", [
 				{
 					date: "2026-07-29",
 					kind: "fomc",
@@ -947,15 +946,15 @@ if (import.meta.vitest) {
 					jst_effect_date: "2026-07-30",
 				},
 				{
-					date: "2026-07-31",
+					date: "2026-07-30",
 					kind: "peer_earnings:MU",
 					label: "マイクロン(MU) 決算",
 					impact: "high",
-					jst_effect_date: "2026-08-01",
+					jst_effect_date: "2026-07-31",
 				},
 			]);
 			expect(out).toContain(
-				"FOMC 政策金利発表 (7月会合)(2026-07-30/本日)[high]",
+				"FOMC 政策金利発表 (7月会合)(2026-07-30/1日後)[high]",
 			);
 			expect(out).toContain("あと2日でマイクロン(MU) 決算→SOX変動リスク");
 		});

@@ -18,21 +18,63 @@ setup() {
   [ "$status" -ne 0 ]
 }
 
-@test "drops volume_pace and rows_n, keeps everything else" {
+@test "drops excluded fields, keeps everything else" {
   cat > "$IN" <<'JSON'
 {"code":"8035","market_phase":"session",
  "daily":{"status":"ok","rows_n":30,"close":100,
    "bollinger":{"state":"squeeze","upper":110},
    "volume_pace":{"bands":[{"from":"09:00"}],"excluded":[]}},
  "margin":{"status":"ok","rows_n":12,"jsf":{"ratio":1.2}},
+ "premarket":{"status":"ok","age_hours":4,"us_close_jst_date":"2026-12-10","us_session":"fresh",
+   "nikkei_futures_price":59515,"nikkei_contract":"12月限","us10y_yield":4.9,"us10y_date":"2026-12-09"},
+ "prices":{"status":"ok","quote_status":"live","age_hours":0,
+   "latest":{"slot":"2026-12-10T12:40","price":100,"quote_time":"2026-12-10T12:40+09:00"}},
+ "trend":{"status":"ok","latest_date":"2026-12-09","close":100,"ma75":90},
+ "relative":{"status":"ok","latest_date":"2026-12-09","returns":[]},
  "market_brief":{"date":"2026-12-10","body":"x"}}
 JSON
   run bash "$SCRIPT" "$IN" "$OUT"
   [ "$status" -eq 0 ]
   [ "$(jq 'has("volume_pace") or has("rows_n")' <<<"$(jq .daily "$OUT")")" = false ]
   [ "$(jq '.margin | has("rows_n")' "$OUT")" = false ]
-  expected="$(jq -S 'del(.daily.volume_pace, .daily.rows_n, .margin.rows_n)' "$IN")"
+  expected="$(jq -S 'del(.daily.volume_pace, .daily.rows_n, .margin.rows_n,
+    .premarket.age_hours, .premarket.us_close_jst_date, .premarket.nikkei_futures_price,
+    .premarket.nikkei_contract, .premarket.us10y_date, .prices.age_hours, .prices.latest.slot,
+    .trend.latest_date, .trend.close, .relative.latest_date)' "$IN")"
   [ "$(jq -S . "$OUT")" = "$expected" ]
+}
+
+@test "short_interest: drops unlisted lending and zero-ratio holders" {
+  cat > "$IN" <<'JSON'
+{"short_interest":{
+  "lending":{"status":"ok","listed":false,"fee":null,"fee_streak_days":0},
+  "positions":{"status":"ok","holders_n":2,"total_ratio_pct":0.9,
+    "holders":[{"holder":"A","ratio_pct":0.9,"calc_date":"2026-12-07"},
+               {"holder":"B","ratio_pct":0,"calc_date":"2025-11-26"}]}}}
+JSON
+  run bash "$SCRIPT" "$IN" "$OUT"
+  [ "$status" -eq 0 ]
+  [ "$(jq -c .short_interest "$OUT")" = '{"positions":{"status":"ok","total_ratio_pct":0.9,"holders":[{"holder":"A","ratio_pct":0.9,"calc_date":"2026-12-07"}]}}' ]
+}
+
+@test "short_interest: keeps listed lending, drops the block when nothing is left" {
+  cat > "$IN" <<'JSON'
+{"short_interest":{"lending":{"status":"ok","listed":true,"fee":0.05,"fee_streak_days":2}}}
+JSON
+  run bash "$SCRIPT" "$IN" "$OUT"
+  [ "$status" -eq 0 ]
+  [ "$(jq -S . "$OUT")" = "$(jq -S . "$IN")" ]
+  printf '%s' '{"code":"1","short_interest":{"lending":{"status":"ok","listed":false}}}' > "$IN"
+  run bash "$SCRIPT" "$IN" "$OUT"
+  [ "$status" -eq 0 ]
+  [ "$(jq -c . "$OUT")" = '{"code":"1"}' ]
+}
+
+@test "output is a single line" {
+  printf '%s' '{"a":{"b":1},"c":[1,2]}' > "$IN"
+  run bash "$SCRIPT" "$IN" "$OUT"
+  [ "$status" -eq 0 ]
+  [ "$(wc -l < "$OUT" | tr -d ' ')" = 1 ]
 }
 
 @test "absent or non-ok blocks pass through unchanged" {

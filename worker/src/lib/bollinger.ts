@@ -29,11 +29,7 @@ export type BollingerState =
 	| "insufficient";
 
 export type BollingerScenarioCase =
-	| "upper"
-	| "plus_atr"
-	| "flat"
-	| "minus_atr"
-	| "lower";
+	"upper" | "plus_atr" | "flat" | "minus_atr" | "lower";
 
 /** 翌営業日の終値を `close` と仮定したときの、翌日のバンド。 */
 interface BollingerScenario {

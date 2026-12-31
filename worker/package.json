@@ -12,15 +12,15 @@
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",
-    "hono": "^5.0.4",
+    "hono": "^5.0.6",
     "unpdf": "^3.1.0"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261217.1",
+    "@cloudflare/workers-types": "^5.20261223.1",
     "drizzle-kit": "^0.31.11",
     "htmlrewriter": "^0.0.13",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2",
-    "wrangler": "^4.176.1"
+    "wrangler": "^4.177.0"
   }
 }
